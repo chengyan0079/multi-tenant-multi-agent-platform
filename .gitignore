@@ -28,16 +28,6 @@ logs/
 htmlcov/
 .mypy_cache/
 .ruff_cache/
-
-# ---- 项目临时文件（铁律：临时探针/脚本落 tmp/，执行完清空）----
-tmp/
-.codebuddy/
-demo/
-models/
-docs/
-!docs/graphs/
-data/
-offline/**
 .*
 
 # ---- 前端 dashboard ----
