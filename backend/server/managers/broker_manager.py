@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Optional
 
 from backend.app_state import app_state
 from backend.broker.outbox_publisher import run_publisher
@@ -31,7 +30,7 @@ class BrokerManager(BaseManager):
         await declare_all(client)
         # 业务队列 + 死信队列 + 广播队列消费协程（拓扑见 broker/topology.py）
         self._tasks = await self._start_consumers(client)
-        # Outbox 投递协程：扫 agent_outbox(pending) 异步发 MQ（见 §6.4）
+        # Outbox 投递协程：扫 agent_outbox(pending) 异步发 MQ
         self._stop = asyncio.Event()
         self._tasks.append(asyncio.create_task(run_publisher(client, self._stop)))
         logger.info("RabbitMQ 消费者与 Outbox 投递协程已启动")

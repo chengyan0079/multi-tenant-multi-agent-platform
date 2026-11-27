@@ -6,7 +6,7 @@ import contextvars
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
-from backend.common.logger import ensure_trace_id, trace_id_ctx
+from backend.common.logger import ensure_trace_id, trace_id_ctx  # noqa: F401 - re-export
 from backend.config import config
 from backend.data.clients.bundle import ClientBundle
 

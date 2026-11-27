@@ -3,14 +3,13 @@ from __future__ import annotations
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-import asyncio
 import uuid
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, TypedDict
 
 from langchain_core.runnables import RunnableConfig
-from typing import TypedDict
 
+from backend.common.logger import get_logger
 from backend.orchestration.agent_registry import AgentRegistry
 from backend.orchestration.agent_spec import AgentSpec
 from backend.orchestration.unified_dispatch import (
@@ -32,10 +31,35 @@ from backend.orchestration.unified_schemas import (
 )
 
 _NULL_SPEC = AgentSpec(agent_type="unified", display_name="unified")
+logger = get_logger("unified_graph")
+
+
+@dataclass
+class _TurnSetup:
+    """一轮请求的公共前置结果：身份、配置、路由与历史。"""
+
+    trace_id: str
+    thread_id: str
+    turn_id: str
+    turn_index: int
+    config: RunnableConfig
+    history: list
+    route_text: str
+    routing: RoutingDecision
+
+
+@dataclass
+class _Rejection:
+    """前置阶段就结束本轮的结果：状态、错误码、回复内容与事件。"""
+
+    status: str
+    error_code: Optional[str]
+    assistant_content: Optional[str]
+    event: UnifiedEvent
 
 
 class UnifiedState(TypedDict, total=False):
-    """薄图运行时状态（框架边界容器；业务字段均为 Pydantic BaseModel，见 §4.1 / §5.11）。"""
+    """薄图运行时状态（框架边界容器；业务字段均为 Pydantic BaseModel）。"""
 
     messages: list  # 运行时上下文窗口（BaseMessage 列表）
     existing_summary: Optional[str]
@@ -53,7 +77,7 @@ class UnifiedState(TypedDict, total=False):
 
 @dataclass
 class UnifiedRunResult:
-    """一次 run() 的可观测结果，供接入层（Step 7 SSE）消费。"""
+    """一次 run() 的可观测结果，供接入层 SSE 消费。"""
 
     thread_id: str
     turn_id: str
@@ -100,172 +124,86 @@ class UnifiedGraph:
         attachments: Optional[list] = None,
         trace_id: Optional[str] = None,
     ) -> UnifiedRunResult:
-        trace_id = trace_id or uuid.uuid4().hex
-        # ② 会话 get_or_create（R1）
-        thread = await self._thread_dao.get_or_create(
-            session_key=session_id, tenant_id=tenant_id, user_id=user_id
-        )
-        # get_or_create 可能返回 dict（含 id）/ str（uuid）/ 对象，三种都要兼容
-        U = (
-            thread["id"]
-            if isinstance(thread, dict)
-            else thread
-            if isinstance(thread, str)
-            else getattr(thread, "id")
-        )
-        turn_index = await self._next_turn_index(U, tenant_id, user_id)
-
-        # ⑥ 构造会话级 config（观测一次挂载）
-        spec_hint = self._spec_for(agent_type) if agent_type else None
-        cfg_U: RunnableConfig = build_run_config(
-            thread_id=U,
-            trace_id=trace_id,
-            spec=spec_hint or _NULL_SPEC,
+        setup = await self._setup(
+            session_id=session_id,
             tenant_id=tenant_id,
             user_id=user_id,
-        )
-        # ③ 预分配本轮唯一 turn_id
-        turn_id = uuid.uuid4().hex
-
-        # ④ 双通道路由（读一次历史，供路由消解指代）
-        _, route_history_text = await self._history_for_route(U, tenant_id, user_id)
-        routing = await self._router.route(
             message=message,
-            explicit_agent_type=agent_type,
-            history=route_history_text,
-            classify_fn=self._classify_fn,
-            tenant_id=tenant_id,
+            agent_type=agent_type,
+            trace_id=trace_id,
         )
+        routing = setup.routing
+        U = setup.thread_id
         events: list[UnifiedEvent] = [
             UnifiedEvent(
                 event_type="routing_decision",
                 payload=_routing_event(
                     routing,
-                    display=(self._spec_for(routing.agent_type).display_name
-                             if self._spec_for(routing.agent_type) else ""),
+                    display=(spec.display_name if (spec := self._spec_for(routing.agent_type)) else ""),
+                    turn_id=setup.turn_id,
                 ),
             )
         ]
 
         status = "success"
         error_code: Optional[str] = None
-        outcome: Optional[AgentOutcome] = None
         assistant_content: Optional[str] = None
+        outcome: Optional[AgentOutcome] = None
 
-        if routing.error_code:
-            # 路由阶段已判定不可用（如显式请求了已停用的 Agent）
-            status = "failed"
-            error_code = routing.error_code
-            events.append(
-                UnifiedEvent(
-                    event_type="error",
-                    payload=_Err(routing.error_code, "Agent 未开通或无权访问"),
-                )
+        rejection = self._reject(routing, tenant_id=tenant_id, user_id=user_id, entry=entry)
+        if rejection is not None:
+            status, error_code, assistant_content = (
+                rejection.status, rejection.error_code, rejection.assistant_content
             )
-        elif routing.execution_mode == "rule":
-            assistant_content = self._router.rule_reply(routing.label)
-            events.append(
-                UnifiedEvent(event_type="token", payload=_Tok(assistant_content))
-            )
-        elif routing.execution_mode == "clarify":
-            spec = self._spec_for(routing.agent_type)
-            events.append(
-                UnifiedEvent(
-                    event_type="guidance",
-                    payload=GuidanceEvent(
-                        message=(spec.init_prompt if spec else ""),
-                        action_label=(spec.guidance_action_label if spec else ""),
-                        code="INIT_REQUIRED",
-                    ),
-                )
-            )
-            status = "failed"
-            error_code = "INIT_REQUIRED"
+            events.append(rejection.event)
         elif routing.execution_mode == "pipeline":
-            plan = routing.plan or {}
-            if not plan.get("steps"):
-                status = "failed"
-                error_code = "INVALID_PLAN"
-                events.append(
-                    UnifiedEvent(event_type="error", payload=_Err("INVALID_PLAN", "未取得有效的多步骤计划"))
-                )
-            else:
-                outcome = await self._run_plan(
-                    plan, message, entry, U, session_id, tenant_id, user_id, trace_id, turn_id
-                )
-                assistant_content = outcome.content
-                events.extend(outcome.events)
-                err_evt = next(
-                    (e for e in outcome.events if e.event_type == "error"), None
-                )
-                if err_evt is not None:
-                    status = "failed"
-                    error_code = err_evt.payload.code
+            outcome = await self._run_plan(
+                routing.plan or {}, message, entry, U, session_id,
+                tenant_id, user_id, setup.trace_id, setup.turn_id,
+            )
+            assistant_content = outcome.content
+            events.extend(outcome.events)
+            err_evt = next((e for e in outcome.events if e.event_type == "error"), None)
+            if err_evt is not None:
+                status, error_code = "failed", err_evt.payload.code
         else:
-            # 运行期鉴权（⑤）
-            if not self._authorize(routing.agent_type, tenant_id, user_id):
-                status = "failed"
-                error_code = "FORBIDDEN"
-                events.append(
-                    UnifiedEvent(
-                        event_type="error",
-                        payload=_Err("FORBIDDEN", "无权限或 Agent 未开通"),
-                    )
-                )
-            else:
-                spec = self._spec_for(routing.agent_type)
-                missing = self._missing_entry(spec, entry)
-                if missing:
-                    status = "failed"
-                    error_code = "INIT_REQUIRED"
-                    events.append(
-                        UnifiedEvent(
-                            event_type="guidance",
-                            payload=GuidanceEvent(
-                                message=(spec.init_prompt if spec else ""),
-                                action_label=(spec.guidance_action_label if spec else ""),
-                                code="INIT_REQUIRED",
-                            ),
-                        )
-                    )
-                else:
-                    unified_state: UnifiedState = {
-                        "thread_id": U,
-                        "messages": [],
-                        "existing_summary": await self._load_summary(
-                            thread_id=U, tenant_id=tenant_id, user_id=user_id
-                        ),
-                    }
-                    outcome = await dispatch(
-                        agent_type=routing.agent_type,
-                        unified_state=unified_state,
-                        parent_cfg=cfg_U,
-                        entry=entry,
-                        attachments=attachments or [],
-                        spec=spec,
-                        adapter=self._adapter,
-                        orchestrator=self._orch,
-                        registry=self._registry,
-                        trace_id=trace_id,
-                        turn_id=turn_id,
-                        tenant_id=tenant_id,
-                        user_id=user_id,
-                    )
-                    assistant_content = outcome.content
-                    events.extend(outcome.events)
+            existing_summary = await self._load_summary(
+                thread_id=U, tenant_id=tenant_id, user_id=user_id
+            )
+            unified_state: UnifiedState = {
+                "thread_id": U,
+                "messages": [*setup.history, HumanMessage(content=message)] if message else setup.history,
+                "existing_summary": existing_summary,
+            }
+            outcome = await dispatch(
+                agent_type=routing.agent_type,
+                unified_state=unified_state,
+                parent_cfg=setup.config,
+                entry=entry,
+                attachments=attachments or [],
+                spec=self._spec_for(routing.agent_type),
+                adapter=self._adapter,
+                orchestrator=self._orch,
+                trace_id=setup.trace_id,
+                turn_id=setup.turn_id,
+                tenant_id=tenant_id,
+                user_id=user_id,
+            )
+            assistant_content = outcome.content
+            events.extend(outcome.events)
 
         events.append(UnifiedEvent(event_type="done", payload=_Done()))
 
-        # ⑧ 一次写回 turn（降级不影响主链路）；显式带上预分配 turn_id，供业务表 JOIN
+        # 一次写回 turn；run() 是内部入口，不做 LLM 摘要压缩。
         await self._conv.append_turn(
-            turn_id=turn_id,
+            turn_id=setup.turn_id,
             thread_id=U,
             tenant_id=tenant_id,
             user_id=user_id,
             agent_type=routing.agent_type or "unified",
             spec_version=routing.spec_version,
-            trace_id=trace_id,
-            turn_index=turn_index,
+            trace_id=setup.trace_id,
+            turn_index=setup.turn_index,
             event_type="chat",
             user_content=message,
             assistant_content=assistant_content,
@@ -277,13 +215,135 @@ class UnifiedGraph:
 
         return UnifiedRunResult(
             thread_id=U,
-            turn_id=turn_id,
+            turn_id=setup.turn_id,
             routing=routing,
             outcome=outcome,
             events=events,
             status=status,
             error_code=error_code,
         )
+
+    async def _setup(
+        self,
+        *,
+        session_id: str,
+        tenant_id: int,
+        user_id: int,
+        message: str,
+        agent_type: Optional[str],
+        trace_id: Optional[str],
+    ) -> _TurnSetup:
+        """准备一轮请求：建会话、分配轮次、读历史、跑路由。两个入口共用。"""
+        trace_id = trace_id or uuid.uuid4().hex
+        thread = await self._thread_dao.get_or_create(
+            session_key=session_id, tenant_id=tenant_id, user_id=user_id
+        )
+        U = (
+            thread["id"]
+            if isinstance(thread, dict)
+            else thread
+            if isinstance(thread, str)
+            else getattr(thread, "id")
+        )
+        turn_index = await self._next_turn_index(U, tenant_id, user_id)
+        spec_hint = self._spec_for(agent_type) if agent_type else None
+        config = build_run_config(
+            thread_id=U,
+            trace_id=trace_id,
+            spec=spec_hint or _NULL_SPEC,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+        history, route_text = await self._history_for_route(U, tenant_id, user_id)
+        routing = await self._router.route(
+            message=message,
+            explicit_agent_type=agent_type,
+            history=route_text,
+            classify_fn=self._classify_fn,
+            tenant_id=tenant_id,
+        )
+        return _TurnSetup(
+            trace_id=trace_id,
+            thread_id=U,
+            turn_id=uuid.uuid4().hex,
+            turn_index=turn_index,
+            config=config,
+            history=history,
+            route_text=route_text,
+            routing=routing,
+        )
+
+    def _reject(
+        self,
+        routing: RoutingDecision,
+        *,
+        tenant_id: int,
+        user_id: int,
+        entry: Optional[EntryPayload],
+    ) -> Optional[_Rejection]:
+        """判断本轮是否在执行 Agent 前结束；返回 None 表示继续 dispatch。"""
+        if routing.error_code:
+            return _Rejection(
+                "failed",
+                routing.error_code,
+                None,
+                UnifiedEvent(
+                    event_type="error",
+                    payload=_Err(routing.error_code, "Agent 未开通或无权访问"),
+                ),
+            )
+        if routing.execution_mode == "rule":
+            reply = self._router.rule_reply(routing.label)
+            return _Rejection(
+                "success", None, reply,
+                UnifiedEvent(event_type="token", payload=_Tok(reply)),
+            )
+        if routing.execution_mode == "clarify":
+            spec = self._spec_for(routing.agent_type)
+            return _Rejection(
+                "failed", "INIT_REQUIRED", None,
+                UnifiedEvent(
+                    event_type="guidance",
+                    payload=GuidanceEvent(
+                        message=(spec.init_prompt if spec else ""),
+                        action_label=(spec.guidance_action_label if spec else ""),
+                        code="INIT_REQUIRED",
+                    ),
+                ),
+            )
+        if routing.execution_mode == "pipeline":
+            if not (routing.plan or {}).get("steps"):
+                return _Rejection(
+                    "failed", "INVALID_PLAN", None,
+                    UnifiedEvent(
+                        event_type="error",
+                        payload=_Err("INVALID_PLAN", "未取得有效的多步骤计划"),
+                    ),
+                )
+            return None
+
+        if not self._authorize(routing.agent_type, tenant_id, user_id):
+            return _Rejection(
+                "failed", "FORBIDDEN", None,
+                UnifiedEvent(
+                    event_type="error",
+                    payload=_Err("FORBIDDEN", "无权限或 Agent 未开通"),
+                ),
+            )
+        spec = self._spec_for(routing.agent_type)
+        if self._missing_entry(spec, entry):
+            return _Rejection(
+                "failed", "INIT_REQUIRED", None,
+                UnifiedEvent(
+                    event_type="guidance",
+                    payload=GuidanceEvent(
+                        message=(spec.init_prompt if spec else ""),
+                        action_label=(spec.guidance_action_label if spec else ""),
+                        code="INIT_REQUIRED",
+                    ),
+                ),
+            )
+        return None
 
     async def _load_history(
         self, thread_id: str, tenant_id: int, user_id: int, limit: int = 20
@@ -304,7 +364,8 @@ class UnifiedGraph:
                 if ac:
                     msgs.append(AIMessage(content=ac))
             return msgs
-        except Exception:  # noqa: BLE001 - 历史不可用不影响本轮
+        except Exception as exc:  # noqa: BLE001 - 历史不可用不影响本轮，但必须留栈
+            logger.warning(f"读取多轮历史失败，降级为空: {exc}", exc_info=True)
             return []
 
     async def _history_for_route(self, thread_id: str, tenant_id: int, user_id: int) -> tuple[list, str]:
@@ -331,7 +392,8 @@ class UnifiedGraph:
             return await UnifiedTurnDao.get_latest_summary(
                 thread_id=thread_id, tenant_id=tenant_id, user_id=user_id
             )
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - 摘要不可用不影响本轮，但必须留栈
+            logger.warning(f"读取会话摘要失败，降级为空: {exc}", exc_info=True)
             return None
 
     @staticmethod
@@ -340,7 +402,6 @@ class UnifiedGraph:
         turn_index: int,
         history: list,
         existing_summary: str | None,
-        config_key: str = "qa.summary_trigger_turns",
     ) -> str | None:
         """每 N 轮用 LLM 把历史压成摘要；失败降级为 None（不覆盖旧摘要）。
 
@@ -356,8 +417,8 @@ class UnifiedGraph:
             trigger = 6
             try:
                 trigger = int(config.qa.summary_trigger_turns) or 6
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception:  # noqa: BLE001 - 配置项缺失时用默认 6
+                logger.debug("摘要触发轮次配置缺失，使用默认值 6", exc_info=True)
             if turn_index <= 0 or turn_index % trigger != 0:
                 return None
             if not history:
@@ -376,7 +437,8 @@ class UnifiedGraph:
                     {"existing_summary": existing_summary or "（无）", "messages": history_text}
                 )
             ).strip() or None
-        except Exception:  # noqa: BLE001 - 压缩失败保留旧摘要，不阻断主链路
+        except Exception as exc:  # noqa: BLE001 - 压缩失败保留旧摘要，不阻断主链路
+            logger.warning(f"会话摘要压缩失败，保留旧摘要: {exc}", exc_info=True)
             return None
 
     async def run_stream(
@@ -392,53 +454,26 @@ class UnifiedGraph:
         trace_id: Optional[str] = None,
         thinking: bool = False,
     ):
-        """流式变体：异步产出 UnifiedEvent 序列（SSE 逐帧推送），结束写回单条 turn。
-
-        与 run() 共享路由 / 鉴权 / 入口校验逻辑；差异仅在 stream 模式走 adapter.stream
-        真流式（逐 token），而非 run() 的收集式 dispatch。task / pipeline 模式仍复用 dispatch。
-        """
+        """流式变体：逐帧产出 UnifiedEvent，结束写回单条 turn。"""
         import time
 
         t0 = time.perf_counter()
-        trace_id = trace_id or uuid.uuid4().hex
-        thread = await self._thread_dao.get_or_create(
-            session_key=session_id, tenant_id=tenant_id, user_id=user_id
-        )
-        # get_or_create 可能返回 dict（含 id）/ str（uuid）/ 对象，三种都要兼容
-        U = (
-            thread["id"]
-            if isinstance(thread, dict)
-            else thread
-            if isinstance(thread, str)
-            else getattr(thread, "id")
-        )
-        turn_index = await self._next_turn_index(U, tenant_id, user_id)
-
-        spec_hint = self._spec_for(agent_type) if agent_type else None
-        cfg_U: RunnableConfig = build_run_config(
-            thread_id=U,
-            trace_id=trace_id,
-            spec=spec_hint or _NULL_SPEC,
+        setup = await self._setup(
+            session_id=session_id,
             tenant_id=tenant_id,
             user_id=user_id,
-        )
-        turn_id = uuid.uuid4().hex
-
-        # 读一次历史：路由用它消解指代，dispatch 用同一份消息列表（不重复查库）
-        history, route_history_text = await self._history_for_route(U, tenant_id, user_id)
-        routing = await self._router.route(
             message=message,
-            explicit_agent_type=agent_type,
-            history=route_history_text,
-            classify_fn=self._classify_fn,
-            tenant_id=tenant_id,
+            agent_type=agent_type,
+            trace_id=trace_id,
         )
+        routing = setup.routing
+        U = setup.thread_id
         yield UnifiedEvent(
             event_type="routing_decision",
             payload=_routing_event(
                 routing,
-                display=(self._spec_for(routing.agent_type).display_name
-                         if self._spec_for(routing.agent_type) else ""),
+                display=(spec.display_name if (spec := self._spec_for(routing.agent_type)) else ""),
+                turn_id=setup.turn_id,
             ),
         )
 
@@ -448,159 +483,108 @@ class UnifiedGraph:
         outcome: Optional[AgentOutcome] = None
         meta_sink: dict = {}
         existing_summary: Optional[str] = None
-        history: list = []
+        history: list = setup.history
 
-        if routing.error_code:
-            # 路由阶段已判定不可用（如显式请求了已停用的 Agent）
-            status = "failed"
-            error_code = routing.error_code
-            yield UnifiedEvent(
-                event_type="error",
-                payload=_Err(routing.error_code, "Agent 未开通或无权访问"),
+        rejection = self._reject(routing, tenant_id=tenant_id, user_id=user_id, entry=entry)
+        if rejection is not None:
+            status, error_code, assistant_content = (
+                rejection.status, rejection.error_code, rejection.assistant_content
             )
-        elif routing.execution_mode == "rule":
-            assistant_content = self._router.rule_reply(routing.label)
-            yield UnifiedEvent(event_type="token", payload=_Tok(assistant_content))
-        elif routing.execution_mode == "clarify":
-            spec = self._spec_for(routing.agent_type)
-            yield UnifiedEvent(
-                event_type="guidance",
-                payload=GuidanceEvent(
-                    message=(spec.init_prompt if spec else ""),
-                    action_label=(spec.guidance_action_label if spec else ""),
-                    code="INIT_REQUIRED",
-                ),
-            )
-            status = "failed"
-            error_code = "INIT_REQUIRED"
+            yield rejection.event
         elif routing.execution_mode == "pipeline":
-            plan = routing.plan or {}
-            if not plan.get("steps"):
-                status = "failed"
-                error_code = "INVALID_PLAN"
-                yield UnifiedEvent(
-                    event_type="error",
-                    payload=_Err("INVALID_PLAN", "未取得有效的多步骤计划"),
+            outcome = await self._run_plan(
+                routing.plan or {}, message, entry, U, session_id,
+                tenant_id, user_id, setup.trace_id, setup.turn_id,
+            )
+            assistant_content = outcome.content
+            for e in outcome.events:
+                yield e
+            err_evt = next((e for e in outcome.events if e.event_type == "error"), None)
+            if err_evt is not None:
+                status, error_code = "failed", err_evt.payload.code
+        elif routing.execution_mode == "stream":
+            spec = self._spec_for(routing.agent_type)
+            partition = _partition_for(spec, thread_id=U, turn_id=setup.turn_id, artifact_id="")
+            cfg = fork_config(setup.config, thread_id=partition)
+            history = list(history)
+            if message:
+                history.append(HumanMessage(content=message))
+            existing_summary = await self._load_summary(
+                thread_id=U, tenant_id=tenant_id, user_id=user_id
+            )
+            initial = self._adapter.to_subgraph_input(
+                unified_state={
+                    "thread_id": U,
+                    "messages": history,
+                    "existing_summary": existing_summary,
+                    "query": message,
+                    "tenant_id": tenant_id,
+                    "user_id": user_id,
+                    "session_id": session_id,
+                    "turn_id": setup.turn_id,
+                    "trace_id": setup.trace_id,
+                    "thinking": thinking,
+                },
+                spec=spec,
+                entry=entry,
+                attachments=attachments or [],
+            )
+            tpl = _template_of(routing.agent_type)
+            tpl_ctx = None
+            if tpl is not None:
+                tpl_ctx = tpl.turn_context(
+                    {
+                        **initial,
+                        "tenant_id": tenant_id,
+                        "user_id": user_id,
+                        "turn_id": setup.turn_id,
+                        "trace_id": setup.trace_id,
+                        "session_id": session_id,
+                    }
                 )
-            else:
-                outcome = await self._run_plan(
-                    plan, message, entry, U, session_id, tenant_id, user_id, trace_id, turn_id
-                )
-                assistant_content = outcome.content
-                for e in outcome.events:
-                    yield e
-                err_evt = next((e for e in outcome.events if e.event_type == "error"), None)
-                if err_evt is not None:
-                    status = "failed"
-                    error_code = err_evt.payload.code
+                patch = await tpl.before_turn(tpl_ctx, initial)
+                if patch:
+                    initial.update(patch)
+            parts: list[str] = []
+            async for ev in self._adapter.stream(
+                agent_type=routing.agent_type,
+                thread_id=partition,
+                initial_state=initial,
+                config=cfg,
+                spec=spec,
+                meta_sink=meta_sink,
+            ):
+                if ev.event_type == "token":
+                    parts.append(ev.payload.content)
+                yield ev
+            assistant_content = "".join(parts)
+            if tpl is not None and tpl_ctx is not None:
+                await tpl.after_turn(tpl_ctx, {"answer": assistant_content})
+                await tpl.audit(tpl_ctx, f"agent.{routing.agent_type}.run", assistant_content)
         else:
-            if not self._authorize(routing.agent_type, tenant_id, user_id):
-                status = "failed"
-                error_code = "FORBIDDEN"
-                yield UnifiedEvent(
-                    event_type="error",
-                    payload=_Err("FORBIDDEN", "无权限或 Agent 未开通"),
-                )
-            else:
-                spec = self._spec_for(routing.agent_type)
-                missing = self._missing_entry(spec, entry)
-                if missing:
-                    status = "failed"
-                    error_code = "INIT_REQUIRED"
-                    yield UnifiedEvent(
-                        event_type="guidance",
-                        payload=GuidanceEvent(
-                            message=(spec.init_prompt if spec else ""),
-                            action_label=(spec.guidance_action_label if spec else ""),
-                            code="INIT_REQUIRED",
-                        ),
-                    )
-                elif routing.execution_mode == "stream":
-                    partition = _partition_for(
-                        spec, thread_id=U, turn_id=turn_id, artifact_id=""
-                    )
-                    cfg = fork_config(cfg_U, thread_id=partition)
-                    # 复用路由前读的历史 + 当前输入（压缩由 to_subgraph_input 完成）
-                    history = list(history)
-                    if message:
-                        history.append(HumanMessage(content=message))
-                    existing_summary = await self._load_summary(
-                        thread_id=U, tenant_id=tenant_id, user_id=user_id
-                    )
-                    initial = self._adapter.to_subgraph_input(
-                        unified_state={
-                            "thread_id": U,
-                            "messages": history,
-                            "existing_summary": existing_summary,
-                            "query": message,
-                            # 关键上下文（缺了会让检索/记忆落到租户 0 或直接 KeyError）
-                            "tenant_id": tenant_id,
-                            "user_id": user_id,
-                            "session_id": session_id,
-                            "turn_id": turn_id,
-                            "trace_id": trace_id,
-                            "thinking": thinking,
-                        },
-                        spec=spec,
-                        entry=entry,
-                        attachments=attachments or [],
-                    )
-                    tpl = _template_of(routing.agent_type)
-                    tpl_ctx = None
-                    if tpl is not None:
-                        tpl_ctx = tpl.turn_context(
-                            {
-                                **initial,
-                                "tenant_id": tenant_id,
-                                "user_id": user_id,
-                                "turn_id": turn_id,
-                                "trace_id": trace_id,
-                                "session_id": session_id,
-                            }
-                        )
-                        patch = await tpl.before_turn(tpl_ctx, initial)
-                        if patch:
-                            initial.update(patch)
-                    parts: list[str] = []
-                    async for ev in self._adapter.stream(
-                        agent_type=routing.agent_type,
-                        thread_id=partition,
-                        initial_state=initial,
-                        config=cfg,
-                        spec=spec,
-                        meta_sink=meta_sink,
-                    ):
-                        if ev.event_type == "token":
-                            parts.append(ev.payload.content)
-                        yield ev
-                    assistant_content = "".join(parts)
-                    if tpl is not None and tpl_ctx is not None:
-                        await tpl.after_turn(tpl_ctx, {"answer": assistant_content})
-                        await tpl.audit(
-                            tpl_ctx, f"agent.{routing.agent_type}.run", assistant_content
-                        )
-                else:  # task
-                    outcome = await dispatch(
-                        agent_type=routing.agent_type,
-                        unified_state={"thread_id": U, "messages": [], "existing_summary": None},
-                        parent_cfg=cfg_U,
-                        entry=entry,
-                        attachments=attachments or [],
-                        spec=spec,
-                        adapter=self._adapter,
-                        orchestrator=self._orch,
-                        registry=self._registry,
-                        trace_id=trace_id,
-                        turn_id=turn_id,
-                        tenant_id=tenant_id,
-                        user_id=user_id,
-                    )
-                    assistant_content = outcome.content
-                    for e in outcome.events:
-                        yield e
+            outcome = await dispatch(
+                agent_type=routing.agent_type,
+                unified_state={
+                    "thread_id": U,
+                    "messages": [*history, HumanMessage(content=message)] if message else history,
+                    "existing_summary": existing_summary,
+                },
+                parent_cfg=setup.config,
+                entry=entry,
+                attachments=attachments or [],
+                spec=self._spec_for(routing.agent_type),
+                adapter=self._adapter,
+                orchestrator=self._orch,
+                trace_id=setup.trace_id,
+                turn_id=setup.turn_id,
+                tenant_id=tenant_id,
+                user_id=user_id,
+            )
+            assistant_content = outcome.content
+            for e in outcome.events:
+                yield e
 
-        # token 用量：模型返回 usage 时直接用；部分网关（如 deepseek 流式）不返回 →
-        # 按字符估算（中文约 2 字符/token），并标注 estimated，前端用 ~ 区分。
+        # token 用量：模型返回 usage 时直接用；部分网关不返回 → 按字符估算并标注 estimated。
         usage: dict[str, Any] = dict(meta_sink.get("token_usage") or {})
         if not usage.get("total"):
             from math import ceil
@@ -623,8 +607,8 @@ class UnifiedGraph:
             event_type="meta",
             payload=MetaEvent(
                 thread_id=U,
-                turn_id=turn_id,
-                turn_index=turn_index,
+                turn_id=setup.turn_id,
+                turn_index=setup.turn_index,
                 answer_mode=meta_sink.get("answer_mode"),
                 confidence=meta_sink.get("confidence"),
                 sources=meta_sink.get("sources"),
@@ -635,19 +619,19 @@ class UnifiedGraph:
         yield UnifiedEvent(event_type="done", payload=_Done())
 
         new_summary = await self._maybe_compress_summary(
-            turn_index=turn_index,
+            turn_index=setup.turn_index,
             history=[*history, AIMessage(content=assistant_content or "")],
             existing_summary=existing_summary,
         )
         await self._conv.append_turn(
-            turn_id=turn_id,
+            turn_id=setup.turn_id,
             thread_id=U,
             tenant_id=tenant_id,
             user_id=user_id,
             agent_type=routing.agent_type or "unified",
             spec_version=routing.spec_version,
-            trace_id=trace_id,
-            turn_index=turn_index,
+            trace_id=setup.trace_id,
+            turn_index=setup.turn_index,
             event_type="chat",
             user_content=message,
             assistant_content=assistant_content,
@@ -657,7 +641,6 @@ class UnifiedGraph:
                 "answer_mode": meta_sink.get("answer_mode"),
                 "confidence": meta_sink.get("confidence"),
                 "sources": meta_sink.get("sources"),
-                # 检索上下文快照：供「问答结果」展示与 RAGAS context 指标
                 "retrieved_contexts": meta_sink.get("contexts"),
             },
             latency_ms=int((time.perf_counter() - t0) * 1000),
@@ -787,18 +770,9 @@ class UnifiedGraph:
     def _authorize(self, agent_type: str, tenant_id: int, user_id: int) -> bool:
         if self._authz is not None:
             return self._authz(agent_type, tenant_id, user_id)
-        if not self._registry.is_enabled_for_tenant(agent_type, tenant_id):
-            return False
-        # 运行期 scope 校验需请求上下文；无上下文时（单测/编排层）放宽到仅检查开通
-        try:
-            from backend.security.rbac import has_scope
-
-            spec = self._spec_for(agent_type)
-            if spec and spec.scope:
-                return has_scope(spec.scope)
-        except Exception:
-            pass
-        return True
+        # 编排层只判断租户是否开通该 Agent；权限点在 API 层由 require_scope 统一拦截。
+        # 这里不做 scope 校验：编排层拿不到请求 scopes，伪造校验只会静默放行。
+        return self._registry.is_enabled_for_tenant(agent_type, tenant_id)
 
     def _missing_entry(
         self, spec: Optional[AgentSpec], entry: Optional[EntryPayload]
@@ -814,58 +788,46 @@ class UnifiedGraph:
     async def _next_turn_index(self, thread_id: str, tenant_id: int, user_id: int) -> int:
         """取该会话下一轮序号（max+1）。
 
-        必须以 agent_unified_turn 为准（turn 表有唯一索引 (thread_id, turn_index)，
-        序号重复会导致 INSERT 冲突、整轮历史丢失）。
+        turn 表有唯一索引 (thread_id, turn_index)，序号重复会让整轮写回失败。
+        这里必须拿到真实序号，取不到就向上抛，不能退化成固定值。
         """
-        from backend.data.dao.agent.unified_turn_dao import UnifiedTurnDao
-        from backend.common.logger import logger as _logger
+        dao = self._thread_dao
+        if hasattr(dao, "next_turn_index"):
+            return await dao.next_turn_index(thread_id=thread_id)
 
-        try:
-            return await UnifiedTurnDao.next_turn_index(
-                thread_id=thread_id, tenant_id=tenant_id, user_id=user_id
-            )
-        except Exception:  # noqa: BLE001 - 无 DB 上下文（单测）时退化为 1
-            _logger.debug("next_turn_index 计算失败（无 DB 上下文？），退化为 1")
-            return 1
+        from backend.data.dao.agent.unified_turn_dao import UnifiedTurnDao
+
+        return await UnifiedTurnDao.next_turn_index(
+            thread_id=thread_id, tenant_id=tenant_id, user_id=user_id
+        )
 
     def _spec_for(self, agent_type: str) -> Optional[AgentSpec]:
-        for s in self._registry.specs():
-            if s.agent_type == agent_type:
-                return s
-        return None
+        return self._registry.spec_for(agent_type)
 
 
 # 小工具：构造事件载荷（避免与 unified_schemas 判别联合 import 过宽）
 def _plan_agents(plan: dict | None) -> list[str]:
-    """从 DSL 计划里提取 agent 集合（评测口径：去重保序）。"""
+    """从 DSL 计划里提取 agent 集合（去重保序）。
+
+    支持 sequence 的 agent 节点与 parallel 的 agents 列表。
+    """
     if not plan:
         return []
     out: list[str] = []
-
-    def walk(node: dict | None) -> None:
-        if not isinstance(node, dict):
-            return
-        if node.get("type") == "agent" and node.get("agent"):
-            agent = str(node["agent"])
-            if agent not in out:
-                out.append(agent)
-        for key in ("steps", "agents"):
-            for sub in node.get(key) or []:
-                if isinstance(sub, dict):
-                    walk(sub)
-                elif isinstance(sub, str) and sub not in out:
-                    out.append(sub)
-        if isinstance(node.get("step"), dict):
-            walk(node["step"])
-        for sub in (node.get("cases") or {}).values():
-            if isinstance(sub, dict):
-                walk(sub)
-
-    walk(plan)
+    for step in plan.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        agent = step.get("agent")
+        if agent and agent not in out:
+            out.append(agent)
+        # parallel 节点把 agent 放在 agents 列表里
+        for nested in step.get("agents") or []:
+            if nested and nested not in out:
+                out.append(nested)
     return out
 
 
-def _routing_event(r: RoutingDecision, display: str = ""):
+def _routing_event(r: RoutingDecision, display: str = "", turn_id: str = ""):
     from backend.orchestration.unified_schemas import RoutingDecisionEvent
 
     agents = _plan_agents(r.plan)
@@ -881,6 +843,7 @@ def _routing_event(r: RoutingDecision, display: str = ""):
         spec_version=r.spec_version,
         label=r.label,
         agents=agents,
+        turn_id=turn_id,
     )
 
 

@@ -14,7 +14,7 @@ from backend.data.dao.ops.outbox_dao import OutboxDao
 if TYPE_CHECKING:
     from backend.data.clients.broker import BrokerClient
 
-# 投递节奏（可按需调，见 docs §7）；重试上限与消费端共用 topology.MAX_RETRIES
+# 投递节奏；重试上限与消费端共用 topology.MAX_RETRIES
 PUBLISH_INTERVAL = 5  # 秒，扫表间隔
 BATCH = 50  # 单次扫描上限
 

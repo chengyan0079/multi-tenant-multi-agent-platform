@@ -243,7 +243,6 @@ class ThreadDao:
     # ---- 管理端：跨用户（仅按租户），用于会话管理页 ----
 
     @staticmethod
-    @staticmethod
     async def set_title_if_empty(
         *, thread_id: str, tenant_id: int, title: str
     ) -> int:

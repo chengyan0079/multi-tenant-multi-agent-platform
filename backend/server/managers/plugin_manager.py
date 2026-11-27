@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
 
 from backend.app_state import app_state
 from backend.common.logger import get_logger

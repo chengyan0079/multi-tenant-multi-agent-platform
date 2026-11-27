@@ -1,4 +1,4 @@
-"""Step 4 PoC — R19：Pydantic BaseModel 进 checkpoint 的序列化验证（§4.1 / §12 R19）。
+"""Pydantic BaseModel 进 checkpoint 的序列化验证。
 
 LangGraph 默认 checkpointer 用 JsonPlusSerializer，可原生序列化 Pydantic BaseModel。
 本测试直接验证该序列化边界（与 AsyncPostgresSaver 共用同一 serde），无需真实 PG。
@@ -20,7 +20,7 @@ from backend.orchestration.unified_schemas import (
 
 def _sample_objects():
     yield ShortTermTurn(turn_id="t1", role="user", content="上周的偏好")
-    yield EntryFieldValue(name="target_position", value="后端", type="str")
+    yield EntryFieldValue(name="request_id", value="REQ-1", type="str")
     yield AgentCard(icon="chat", badge="常用", sort_order=1, action_label="开始问答")
     yield ProgressLabel(node="ask_question", text="出题")
     yield RoutingDecisionEvent(agent_type="qa", reason="x", confidence=0.9)
@@ -41,7 +41,7 @@ def _sample_objects():
 
 
 def test_default_checkpointer_uses_jsonplus() -> None:
-    # AsyncPostgresSaver / MemorySaver 共用默认 serde；确认即 R19 的序列化边界
+    # AsyncPostgresSaver / MemorySaver 共用默认 serde，确认序列化边界一致
     serde = MemorySaver().serde
     assert type(serde).__name__ == "JsonPlusSerializer"
 

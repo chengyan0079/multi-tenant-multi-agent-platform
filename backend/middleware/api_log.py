@@ -8,9 +8,8 @@ from datetime import datetime
 from typing import Any, Callable
 from urllib.parse import parse_qsl
 
-from starlette.requests import Request
 
-from backend.app_state import app_state, get_tenant_id, get_user_id, trace_id_ctx
+from backend.app_state import get_tenant_id, get_user_id, trace_id_ctx
 from backend.config import config
 from backend.common.logger import ensure_trace_id, logger
 

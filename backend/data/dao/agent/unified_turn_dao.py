@@ -1,7 +1,7 @@
-"""统一会话 turn DAO：agent_unified_turn 读写（§5.2 / §5.3）。
+"""统一会话 turn DAO：agent_unified_turn 读写。
 
 一轮一行，全量正文 + 路由/进度/结果事件 + trace_id；业务历史唯一 source of truth。
-所有查询强制 tenant_id + user_id + thread_id（§5.3）。
+所有查询强制 tenant_id + user_id + thread_id。
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from backend.data.sql import fetch_all, fetch_value, session_scope
 
 
 class UnifiedTurnRow(BaseModel):
-    """agent_unified_turn 一行（Python 侧具体对象，D17）。"""
+    """agent_unified_turn 一行（Python 侧具体对象）。"""
 
     id: str = ""
     tenant_id: int

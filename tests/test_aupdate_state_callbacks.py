@@ -1,7 +1,7 @@
-"""Step 4 PoC — R5：aupdate_state API 可用性与 callbacks 向子图传播（§4.2 / §12 R5）。
+"""aupdate_state API 可用性与 callbacks 向子图传播。
 
 用 MemorySaver 编译极简图，验证：
-1. aupdate_state 能直接写回 checkpoint 中的 Pydantic 结构化字段（同时强化 R19 复盘图上下文）；
+1. aupdate_state 能直接写回 checkpoint 中的 Pydantic 结构化字段；
 2. callbacks 在 graph.ainvoke 时向子节点传播。
 均无需真实 PG。
 """
@@ -54,11 +54,11 @@ async def _run() -> None:
     )
     assert handler.chain_starts >= 1
 
-    # aupdate_state：直接改 checkpoint 中的结构化字段（R5 API 可用性）
+    # aupdate_state：直接改 checkpoint 中的结构化字段
     await app.aupdate_state(cfg, {"entry": EntryFieldValue(name="b", value="2", type="str")})
     snap = await app.aget_state(cfg)
     assert snap.values["entry"].name == "b"
-    # 复盘图上下文下的 Pydantic 序列化边界（R19 强化）
+    # 复盘图上下文下的 Pydantic 序列化边界
     assert snap.values["entry"].value == "2"
 
 

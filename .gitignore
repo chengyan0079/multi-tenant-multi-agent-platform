@@ -37,6 +37,7 @@ models/
 docs/
 !docs/graphs/
 data/
+offline/**
 .*
 
 # ---- 前端 dashboard ----

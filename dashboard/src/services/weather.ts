@@ -84,7 +84,8 @@ function readCache(): WeatherInfo | null {
     const parsed = JSON.parse(raw) as { at: number; data: WeatherInfo };
     if (!parsed?.data || Date.now() - parsed.at > CACHE_TTL) return null;
     return parsed.data;
-  } catch {
+  } catch (err) {
+    console.debug('[weather] cache read failed', err);
     return null;
   }
 }
@@ -92,8 +93,8 @@ function readCache(): WeatherInfo | null {
 function writeCache(data: WeatherInfo): void {
   try {
     sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), data }));
-  } catch {
-    // 隐私模式写入失败，忽略即可
+  } catch (err) {
+    console.debug('[weather] cache write failed', err);
   }
 }
 
@@ -141,7 +142,8 @@ export async function fetchTodayWeather(): Promise<WeatherInfo | null> {
     };
     writeCache(data);
     return data;
-  } catch {
+  } catch (err) {
+    console.debug('[weather] fetch failed', err);
     return null;
   }
 }

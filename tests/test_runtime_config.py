@@ -1,4 +1,4 @@
-"""Step 4 PoC — 运行期配置构造（观测一次挂载基础设施）单测。"""
+"""运行期配置构造单测。"""
 from __future__ import annotations
 
 from backend.orchestration.agent_spec import AgentSpec
@@ -21,7 +21,7 @@ def test_build_run_config_injects_metadata_and_tags() -> None:
 
 def test_build_run_config_preserves_callbacks_when_tracing_disabled() -> None:
     # 无 Langfuse 密钥时 tracing.with_callbacks 原样返回，callbacks 应保留
-    spec = AgentSpec(agent_type="interview", tags=(), version="1.0.0")
+    spec = AgentSpec(agent_type="db_review", tags=(), version="1.0.0")
     sentinel = object()
     cfg = build_run_config(
         thread_id="U2", trace_id="t2", spec=spec, callbacks=[sentinel]

@@ -10,7 +10,7 @@ from backend.common.response import success
 from backend.data.dao.ops.audit_dao import AuditDao
 from backend.data.dao.auth.login_log_dao import LoginLogDao
 from backend.data.dao.ops.api_log_dao import ApiLogDao
-from backend.middleware.auth import CurrentUser, get_current_user
+from backend.middleware.auth import get_current_user
 from backend.observability.exception import BizException, ErrCode
 from backend.security.rbac import Scope
 from backend.security.security import require_scope

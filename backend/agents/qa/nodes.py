@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.output_parsers import StrOutputParser
@@ -292,7 +291,7 @@ async def _model_general_hint(query: str) -> Optional[bool]:
 
 
 # --------------------------------------------------------------------------- #
-# 节点①：classify_query — Query 类型判断（含历史摘要加载）
+# classify_query — Query 类型判断（含历史摘要加载）
 # --------------------------------------------------------------------------- #
 async def classify_query_node(state: QAState) -> dict:
     """Query 分类节点，决定走哪条处理路径。
@@ -353,7 +352,7 @@ async def classify_query_node(state: QAState) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# 节点②：hyde_generate — HyDE 假设文档生成（VAGUE 分支）
+# hyde_generate — HyDE 假设文档生成（VAGUE 分支）
 # --------------------------------------------------------------------------- #
 async def hyde_generate_node(state: QAState) -> dict:
     """针对模糊 Query，让 LLM 先生成一段假设性回答文档，用其向量代替原始 Query 向量去检索。"""
@@ -376,7 +375,7 @@ async def hyde_generate_node(state: QAState) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# 节点③：multi_query_rewrite — Multi-Query 改写（BROAD 分支）
+# multi_query_rewrite — Multi-Query 改写（BROAD 分支）
 # --------------------------------------------------------------------------- #
 async def multi_query_rewrite_node(state: QAState) -> dict:
     """针对宽泛/极短 Query，改写为 3-5 个具体子 Query。"""
@@ -402,7 +401,7 @@ async def multi_query_rewrite_node(state: QAState) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# 节点④：retrieve — 混合召回 + BGE 精排（backend/rag 自研闭环）
+# retrieve — 混合召回 + BGE 精排（backend/rag 自研闭环）
 # --------------------------------------------------------------------------- #
 async def retrieve_node(state: QAState) -> dict:
     """调用 backend.rag.retrieval 完成检索与精排，直接输出 ranked_chunks。"""
@@ -482,7 +481,7 @@ async def retrieve_node(state: QAState) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# 节点⑤：高置信度 RAG 生成
+# 高置信度 RAG 生成
 # --------------------------------------------------------------------------- #
 async def generate_rag_node(state: QAState) -> dict:
     """高置信度 RAG 生成节点。"""
@@ -545,7 +544,7 @@ async def generate_rag_node(state: QAState) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# 节点⑥：web_search — Web 搜索补充（低置信度分支）
+# web_search — Web 搜索补充（低置信度分支）
 # --------------------------------------------------------------------------- #
 async def web_search_node(state: QAState) -> dict:
     """低置信度分支的 Web 搜索节点。
@@ -599,7 +598,7 @@ async def _general_answer(state: QAState, current_prompt: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# 节点⑦：低置信度 LLM 直答（含 Web 搜索补充）
+# 低置信度 LLM 直答（含 Web 搜索补充）
 # --------------------------------------------------------------------------- #
 async def generate_direct_node(state: QAState) -> dict:
     """低置信度大模型直接回答。"""
@@ -644,7 +643,7 @@ async def generate_direct_node(state: QAState) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# 节点⑧：通用问题直答（跳过 RAG）
+# 通用问题直答（跳过 RAG）
 # --------------------------------------------------------------------------- #
 async def generate_general_node(state: QAState) -> dict:
     """通用问题直答节点：打招呼、问时间、闲聊等与知识库无关的问题。"""
@@ -677,7 +676,7 @@ async def generate_general_node(state: QAState) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# 节点⑨：enqueue_pending — 低置信度问题入知识沉淀待审队列
+# enqueue_pending — 低置信度问题入知识沉淀待审队列
 # --------------------------------------------------------------------------- #
 async def enqueue_pending_node(state: QAState) -> dict:
     """将低置信度问题写入知识沉淀待审队列（agent_knowledge_pending_queue），供教师复核补库。
@@ -713,7 +712,7 @@ async def enqueue_pending_node(state: QAState) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# 节点⑩：save_memory — 记忆保存（条件触发摘要压缩，写回 checkpointer 状态）
+# save_memory — 记忆保存（条件触发摘要压缩，写回 checkpointer 状态）
 # --------------------------------------------------------------------------- #
 async def _compress_summary(messages: List, existing_summary: Optional[str]) -> str:
     """用 LLM 把最近对话压缩成摘要；失败抛出由调用方降级。"""

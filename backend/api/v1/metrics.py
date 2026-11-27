@@ -73,7 +73,7 @@ async def metrics() -> Response:
             [f"process_resident_memory_bytes {psutil.Process().memory_info().rss}"],
         )
     except Exception:  # noqa: BLE001 - 指标可选，缺失不影响其它指标
-        pass
+        pass  # 指标不可用时静默跳过，不影响健康检查结果
 
     # 各组件健康（浅检查：连接态，不做真实探活）
     samples: list[str] = []

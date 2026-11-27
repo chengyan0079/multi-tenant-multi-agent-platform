@@ -1,4 +1,4 @@
-"""Step 3 注册表与 spec 单测（qa 单 Agent 版）。"""
+"""注册表与 spec 单测。"""
 from __future__ import annotations
 
 from backend.agents.qa.agent import QAAgent

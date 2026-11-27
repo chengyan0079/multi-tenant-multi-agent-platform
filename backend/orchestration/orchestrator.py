@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from backend.app_state import app_state
 from backend.common.logger import get_logger
 from backend.orchestration.agent_registry import AgentRegistry
 from backend.observability.exception import TenantError
@@ -30,7 +29,7 @@ class Orchestrator:
         if not meta.enabled:
             raise TenantError(f"Agent 未开通: {agent_type}")
         graph = meta.build_graph()
-        # checkpointer 由 CheckpointerManager 注入，支持多轮与 HITL 恢复
+        # thread_id 是 build_graph 注入的 checkpointer 的分区键：HITL 恢复必须复用同一个值
         cfg = tracing.with_callbacks({"configurable": {"thread_id": thread_id}})
         # 收集本轮 LLM token 用量（非流式 agent 卡片展示用）
         from backend.common.llm.token_usage import TokenUsageCallback
@@ -192,7 +191,7 @@ class Orchestrator:
     async def update_state(
         self, agent_type: str, thread_id: str, values: Dict[str, Any]
     ) -> None:
-        """把统计信息写进图状态（跨请求累计 token/耗时，HITL 恢复后合并输出）。"""
+        """把 values 写入图状态；累计与合并由调用方负责（如 HITL 前写 gate_token_usage）。"""
         meta = self._registry.get(agent_type)
         graph = meta.build_graph()
         cfg = {"configurable": {"thread_id": thread_id}}

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from backend.observability.tracing import tracing
-from backend.server.base_manager import BaseManager, HealthInfo, ManagerStatus
+from backend.server.base_manager import BaseManager, HealthInfo
 
 
 class ObservabilityManager(BaseManager):

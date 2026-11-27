@@ -82,7 +82,7 @@ class DbReleaseAgent(AgentTemplate):
             ),
             templates=("在影子库验证已审批变更",),
             execution_mode="stream",
-            # 无 LLM 节点；显式声明结果节点，避免 V6-soft 告警（流式事件仍可用）
+            # 无 LLM 节点；显式声明结果节点，流式事件仍可用
             generate_nodes=("verify",),
             tags=("db_release", "database", "sandbox"),
             trace_name="unified.db_release",

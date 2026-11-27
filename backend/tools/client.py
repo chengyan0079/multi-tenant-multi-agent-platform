@@ -16,11 +16,11 @@ _TOOL_NAME = "web_search"
 
 def default_mcp_url() -> str:
     """默认指向本进程挂载的 MCP Server；可被 agent_tool.config.url 覆盖。"""
-    return f"http://127.0.0.1:{config.service.port}/mcp/web-search"
+    return f"http://{config.service.ip}:{config.service.port}/mcp/web-search"
 
 
 async def call_web_search(query: str, max_results: int, tenant_id: int) -> list[dict[str, Any]]:
-    """调用联网搜索；配置每次现读 agent_tool，失败静默降级为空列表。"""
+    """调用联网搜索；配置每次现读 agent_tool，失败降级为空列表并留痕。"""
     if not query.strip():
         return []
     cfg = await get_tool_config(_TOOL_NAME, tenant_id)

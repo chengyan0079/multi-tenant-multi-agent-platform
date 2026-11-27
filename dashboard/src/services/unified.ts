@@ -1,5 +1,5 @@
 /**
- * 统一咨询入口 service 层（§9.3）。
+ * 统一咨询入口 service 层。
  *
  * 覆盖 12 个 /unified/* 端点的客户端封装：能力卡片、会话 CRUD、附件两阶段上传、
  * 流式问答（SSE）、停止。SSE 解析与 qa.ts 同范式，但帧结构为 UnifiedEvent
@@ -206,8 +206,8 @@ export async function uploadAttachment(file: File, agentType?: string): Promise<
     try {
       const body = (await res.json()) as { msg?: string };
       if (body?.msg) msg = body.msg;
-    } catch {
-      /* 非 JSON 错误体忽略 */
+    } catch (err) {
+      console.debug('[unified] 错误体非 JSON，使用默认提示', err);
     }
     throw new Error(msg);
   }
@@ -325,8 +325,8 @@ export async function streamUnifiedChat(
     try {
       const body = (await res.json()) as { msg?: string };
       if (body?.msg) msg = body.msg;
-    } catch {
-      /* 非 JSON 错误体忽略 */
+    } catch (err) {
+      console.debug('[unified] 错误体非 JSON，使用默认提示', err);
     }
     throw new Error(msg);
   }

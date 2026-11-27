@@ -1,4 +1,4 @@
-"""统一咨询入口：会话管理端（§8.1，scope unified_session:*）。
+"""统一咨询入口：会话管理端（scope unified_session:*）。
 
 面向管理页：跨用户查看/删除本租户全部会话。查看前先做 role 校验
 （require_scope 已拦截无权限调用方）；数据仍按 tenant_id 隔离。

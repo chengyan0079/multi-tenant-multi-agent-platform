@@ -1,7 +1,7 @@
-"""Step 5 单测：会话服务与记忆（§5.2 / §5.8）。
+"""会话服务与记忆单测。
 
 覆盖：UnifiedConversationService.append_turn / load_context / append_long_term，
-MemoryStore 短期记忆 Pydantic 往返，LongTermMemoryDao.list_recent 返回具体对象（D17）。
+MemoryStore 短期记忆 Pydantic 往返，LongTermMemoryDao.list_recent 返回具体对象。
 全部用内存 fake，不依赖真实 PG / Redis；并验证 Redis / PG 异常时的降级（不抛、不改成功语义）。
 """
 from __future__ import annotations
@@ -11,7 +11,6 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-import pytest
 
 from backend.app_state import app_state
 from backend.orchestration.agent_spec import AgentSpec
@@ -23,9 +22,7 @@ from backend.services.unified_conversation import (
 )
 
 
-# --------------------------------------------------------------------------- #
 # 内存 fake
-# --------------------------------------------------------------------------- #
 class FakeTurnDao:
     def __init__(self) -> None:
         self.rows: list[Any] = []
@@ -88,9 +85,7 @@ def _spec() -> AgentSpec:
     )
 
 
-# --------------------------------------------------------------------------- #
 # 服务：append_turn 写 turn + 短期记忆
-# --------------------------------------------------------------------------- #
 def test_append_turn_writes_turn_and_short_memory() -> None:
     turn_dao = FakeTurnDao()
     mem = FakeMemoryStore()
@@ -145,19 +140,17 @@ def test_append_turn_degrades_when_memory_raises() -> None:
     assert tid != "local"
 
 
-# --------------------------------------------------------------------------- #
 # 服务：load_context 装配短期 + 长期 + 摘要
-# --------------------------------------------------------------------------- #
 def test_load_context_assembles_short_and_long() -> None:
     mem = FakeMemoryStore()
     mem.data["U1"] = [
-        ShortTermTurn(turn_id="t1", role="user", content="上周的偏好", agent_type="qa"),
+        ShortTermTurn(turn_id="t1", role="user", content="上次的评审结论", agent_type="qa"),
         ShortTermTurn(turn_id="t2", role="assistant", content="已记下", agent_type="qa"),
     ]
     long_dao = FakeLongTermDao()
     asyncio.run(
         long_dao.append(
-            tenant_id=1, user_id=2, agent_id="qa", block="preference", content="偏好后端"
+            tenant_id=1, user_id=2, agent_id="qa", block="preference", content="偏好沙箱执行"
         )
     )
     svc = UnifiedConversationService(turn_dao=FakeTurnDao(), memory_store=mem, long_term_dao=long_dao)
@@ -172,22 +165,20 @@ def test_load_context_assembles_short_and_long() -> None:
     )
     assert ctx.existing_summary == "历史摘要"
     assert len(ctx.short_term) == 2
-    assert ctx.short_term[0].content == "上周的偏好"
+    assert ctx.short_term[0].content == "上次的评审结论"
     assert len(ctx.long_term) == 1
     assert ctx.long_term[0].block == "preference"
-    assert ctx.long_term[0].content == "偏好后端"
+    assert ctx.long_term[0].content == "偏好沙箱执行"
 
 
-# --------------------------------------------------------------------------- #
 # 服务：append_long_term 抽取 + 写入
-# --------------------------------------------------------------------------- #
 def test_append_long_term_extracts_and_stores() -> None:
     long_dao = FakeLongTermDao()
 
     async def fake_extract(*, agent_id, summary, turns):
         return [
             LongTermMemoryBlock(agent_id=agent_id, block="summary", content=summary or ""),
-            LongTermMemoryBlock(agent_id=agent_id, block="fact", content="用户是后端"),
+            LongTermMemoryBlock(agent_id=agent_id, block="fact", content="用户是 DBA"),
         ]
 
     extractor = LongTermMemoryExtractor(extract_fn=fake_extract)
@@ -207,9 +198,7 @@ def test_append_long_term_extracts_and_stores() -> None:
     assert {b.block for b in long_dao.blocks} == {"summary", "fact"}
 
 
-# --------------------------------------------------------------------------- #
 # MemoryStore 真实短期记忆 Pydantic 往返（用 FakeRedis + 打桩租户/用户上下文）
-# --------------------------------------------------------------------------- #
 class FakeRedis:
     def __init__(self) -> None:
         self.data: dict[str, list[str]] = {}

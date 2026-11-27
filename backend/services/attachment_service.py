@@ -10,7 +10,7 @@ from backend.api.v1.tenant.agent.unified_dtos import AttachmentUploadResponse
 from backend.config import config
 from backend.data.dao.business.file_dao import FileDao
 
-# 缺省允许类型：覆盖 4 个 Agent 的入口文件（试卷 docx / 简历 pdf / 通用文本图片）
+# 缺省允许类型：各 Agent 入口常见的文档与图片格式
 _DEFAULT_EXTS = {".docx", ".pdf", ".txt", ".md", ".csv", ".json", ".png", ".jpg", ".jpeg"}
 
 

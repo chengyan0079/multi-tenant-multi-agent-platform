@@ -152,7 +152,7 @@ class QaSettings(BaseSettings):
     web_search_max_results: int = 5  # Web 搜索结果上限
     summary_trigger_turns: int = 6  # 用户提问轮数达到即触发摘要压缩
 
-    # —— 文档解析 / 分块（backend/rag，参考 thy-edu-agent core/document_splitters）——
+    # —— 文档解析 / 分块（backend/rag）——
     chunk_size: int = 512  # PDF/TXT 递归切分块大小（无父子片时的兜底）
     chunk_overlap: int = 64  # PDF/TXT 重叠
     md_chunk_size: int = 600  # Markdown 两阶段切分块大小
@@ -177,7 +177,7 @@ class QaSettings(BaseSettings):
 
 
 class SecuritySettings(BaseSettings):
-    """认证基础配置（token 单源：身份只来自 JWT，不读任何身份头 / 开发兜底，见设计文档 §4.1）。
+    """认证基础配置（token 单源：身份只来自 JWT，不读任何身份头 / 开发兜底）。
 
     已删除：TENANT_HEADER / USER_HEADER / TRUST_HEADERS / DEV_USER_ID / DEV_TENANT_ID
     —— 身份一律从 Authorization: Bearer <JWT> 解析，不信任请求头、不留开发默认身份。

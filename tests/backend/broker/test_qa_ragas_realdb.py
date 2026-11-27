@@ -1,6 +1,6 @@
 """RAGAS 真实库回归：仅 mock LLM 打分，DB 走真实 PostgreSQL。需 TEST_DATABASE_URL。
 
-锁死「问答结果 → 触发 RAGAS → 评估记录 pending→success 且五项指标落库」这条 P7 回归主线，
+覆盖「问答结果 → 触发 RAGAS → 评估记录 pending→success 且五项指标落库」这条主线，
 避免评分链路静默失败（对接完成口径要求端到端验证）。无 PG 环境下整文件跳过。
 
 注意：业务表 id / qa_result_id 均为 UUID 列，种子值必须用真实 uuid（不能用占位字符串）。

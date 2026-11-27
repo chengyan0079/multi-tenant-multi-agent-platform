@@ -9,7 +9,6 @@ from typing import Optional
 from backend.common.logger import get_logger
 from backend.data.dao.auth.rbac_dao import RbacDao
 from backend.data.dao.auth.user_dao import UserDao
-from backend.data.sql.audit import SYSTEM_USER_ID
 
 logger = get_logger("rbac")
 
@@ -313,12 +312,12 @@ class RbacService:
 
     @staticmethod
     async def authenticate(username: str, password: str) -> Optional[dict]:
-        """登录认证：按 username 查 user 表并明文比对密码，返回 user 行或 None（设计文档 §2 / §3.2）。"""
+        """登录认证：按 username 查 user 表并明文比对密码，返回 user 行或 None。"""
         return await UserDao.authenticate(username, password)
 
     @staticmethod
     async def resolve_super_admin(user_id: int) -> Optional[Identity]:
-        """超管分支解析：token 不含 tenant_id，仅按 agent_user.is_super_admin 判定（§4.2 / §5.2）。
+        """超管分支解析：token 不含 tenant_id，仅按 agent_user.is_super_admin 判定。
 
         命中返回 tenant_id=None（超管完全不挂租户）/ is_super_admin=True /
         scopes=admin 角色的具体权限点（菜单由 scope 驱动，超管自然只看到有权限的基建菜单）；否则 None。

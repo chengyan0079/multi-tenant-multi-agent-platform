@@ -1,4 +1,4 @@
-"""插件扫描加载：扫描 builtin 子包并预留外部插件挂载点，单插件失败不影响其余。"""
+"""插件扫描加载：扫描 builtin 子包与外部插件挂载点，单插件失败不影响其余。"""
 
 from __future__ import annotations
 

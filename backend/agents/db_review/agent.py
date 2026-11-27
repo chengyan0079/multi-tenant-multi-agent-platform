@@ -6,7 +6,6 @@ from typing import Optional
 
 from backend.agents.db_review.nodes import (
     aggregate_node,
-    fanout_prechecks,
     fetch_metadata_node,
     grade_node,
     load_node,
@@ -50,7 +49,7 @@ class DbReviewAgent(AgentTemplate):
             },
             entry="load",
             edges=[
-                # fetch 后并行扇出 4 路预检（同一源多条出边 = 并行 fan-out）
+                # fetch 后并行扇出 4 路预检
                 ("fetch", "pre_lock"),
                 ("fetch", "pre_rows"),
                 ("fetch", "pre_slow"),

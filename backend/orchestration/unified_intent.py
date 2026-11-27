@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Awaitable, Callable, Optional
 
 from backend.common.logger import get_logger
-from backend.orchestration.agent_registry import AgentRegistry
+from backend.orchestration.agent_registry import AgentRegistry, RESERVED_LABELS
 from backend.orchestration.unified_schemas import (
     InitValuesPayload,
     IntentResponse,
@@ -14,10 +14,7 @@ from backend.prompts import unified as prompts
 
 logger = get_logger("unified_intent")
 
-# 内建保留 label（§3.3）：不对应具体 Agent，由编排层直接映射执行模式
-_RESERVED_LABELS = frozenset({"clarify", "multi_agent"})
-
-# 规则前置：5 类关键词（§4.3），小写子串匹配
+# 规则前置：5 类关键词，小写子串匹配
 _RULE_GREETING = ("你好", "您好", "hi", "hello", "在吗", "在么")
 _RULE_THANKS = ("谢谢", "感谢", "多谢", "thx", "辛苦了")
 _RULE_BYE = ("再见", "拜拜", "下次", "88", "回见")
@@ -42,7 +39,7 @@ def classify_rule(message: str) -> Optional[str]:
 
 
 async def _default_classify(system_prompt: str, user_input: str) -> IntentResponse:
-    """真实 LLM 结构化分类（默认实现，Step 7 接线；单测用 classify_fn 注入替换）。"""
+    """真实 LLM 结构化分类（单测用 classify_fn 注入替换）。"""
     from langchain_core.messages import HumanMessage, SystemMessage
 
     from backend.common.llm.llm_factory import get_structured_llm
@@ -120,8 +117,8 @@ class UnifiedRouter:
             system_prompt = self._registry.render_route_prompt()
             user_input = self._registry.render_turn_input(history, message)
             intent: IntentResponse = await fn(system_prompt, user_input)
-            # 内建保留 label：clarify → 追问；multi_agent → 串联（§3.3）
-            if intent.label in _RESERVED_LABELS:
+            # 内建保留 label：clarify → 追问；multi_agent → 串联
+            if intent.label in RESERVED_LABELS:
                 exec_mode = "clarify" if intent.label == "clarify" else "pipeline"
                 return RoutingDecision(
                     label=intent.label,
@@ -180,10 +177,7 @@ class UnifiedRouter:
 
     # ------------------------------------------------------------------ #
     def _spec_for(self, agent_type: str):
-        for s in self._registry.specs():
-            if s.agent_type == agent_type:
-                return s
-        return None
+        return self._registry.spec_for(agent_type)
 
     def _default_agent_type(self) -> str:
         for s in self._registry.specs():

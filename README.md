@@ -32,40 +32,40 @@
 
 **调用关系**
 
-总览图（编排层调用链与 HITL 恢复）——stream/rule/error 已实现，task/clarify/pipeline 待实现（虚线节点）：
+总览图（编排层调用链与 HITL 恢复）：
 
 ```mermaid
 flowchart TD
-    A["① build_session<br/>thread_id=U, turn_index=max+1"] --> B{"② 双通道路由"}
+    A["build_session<br/>thread_id=U, turn_index=max+1"] --> B{"双通道路由"}
 
     B -->|"卡片: agent_type + execution_mode"| RC["显式路由<br/>跳过分类"]
     B -->|"自由输入"| RULE{"规则分类<br/>5 类命中?"}
-    RULE -->|"命中"| RR["模板直答<br/>rule 已实现"]
+    RULE -->|"命中"| RR["模板直答"]
     RULE -->|"未命中"| LLM["LLM 分类 IntentResponse<br/>label / init_values / plan<br/>读近 6 轮历史消解指代"]
     LLM --> RD["RoutingDecision<br/>execution_mode / agent_type / plan"]
     RC --> RD
     LLM -.->|"分类异常"| DEF["默认 qa"]
 
     RD --> MODE{"execution_mode"}
-    MODE -->|"stream 已实现"| AUTZ{"③ authz + entry_fields"}
-    MODE -->|"rule 已实现"| RR
-    MODE -->|"error 已实现"| ERR["error 帧 + 写 turn"]
-    MODE -.->|"task 待实现"| TASK["artifact + task_started<br/>不发 token"]
-    MODE -.->|"clarify 待实现"| CLAR["INIT_REQUIRED guidance<br/>不跑图"]
-    MODE -.->|"pipeline 待实现"| PLAN["生成 DSL 计划<br/>两个固定模板二选一"]
+    MODE -->|"stream"| AUTZ{"authz + entry_fields"}
+    MODE -->|"rule"| RR
+    MODE -->|"error"| ERR["error 帧 + 写 turn"]
+    MODE -->|"task"| TASK["artifact + task_started<br/>不发 token"]
+    MODE -->|"clarify"| CLAR["INIT_REQUIRED guidance<br/>不跑图"]
+    MODE -->|"pipeline"| PLAN["生成 DSL 计划"]
 
     AUTZ -->|"鉴权失败"| ERR
     AUTZ -->|"缺入口字段"| GUID["guidance 追问<br/>不调子图"]
-    AUTZ -->|"通过"| SUB["④ to_subgraph_input<br/>近 20 轮截为最近 6 条 + token 预算<br/>注入 session_summary<br/>显式透传 tenant/user/session/thread/turn/trace<br/>checkpoint 分区 U:agent:turn"]
+    AUTZ -->|"通过"| SUB["to_subgraph_input<br/>近 20 轮截为最近 6 条 + token 预算<br/>注入 session_summary<br/>显式透传 tenant/user/session/thread/turn/trace<br/>checkpoint 分区 U:agent:turn"]
 
     SUB --> AD["AgentAdapter → 子图"]
-    PLAN -.->|"AgentRegistry 校验 待实现"| RP["orchestrator.run_plan 待实现<br/>carry 累积 request_id/sql_text<br/>HITL 或拒绝即停步"]
+    PLAN -->|"AgentRegistry 校验"| RP["orchestrator.run_plan<br/>carry 累积 request_id/sql_text<br/>HITL 或拒绝即停步"]
     RP -.-> AD
 
     AD --> NODES["qa / 变更评审 / 变更发布<br/>独立 State，互不共享"]
-    NODES --> EM["⑤ 事件映射<br/>generate_nodes token 透传<br/>progress / interrupt 帧<br/>输出单向回流编排层"]
+    NODES --> EM["事件映射<br/>generate_nodes token 透传<br/>progress / interrupt 帧<br/>输出单向回流编排层"]
     EM --> OUT["归一 AgentOutcome + 结果卡片"]
-    OUT --> TURN["⑥ append_turn<br/>写 user/assistant/routing/trace/耗时/token/摘要<br/>每 6 轮压摘要写 session_summary"]
+    OUT --> TURN["append_turn<br/>写 user/assistant/routing/trace/耗时/token/摘要<br/>每 6 轮压摘要写 session_summary"]
     TURN --> TB[("agent_unified_turn<br/>业务历史唯一真相源")]
 
     NODES -->|"approve / gate"| HITL["interrupt 挂起<br/>发 interrupt 帧"]
@@ -73,14 +73,12 @@ flowchart TD
     RESUME --> V{"approved"}
     V -->|"false"| REJ["status=rejected<br/>不输出 SQL<br/>终止整链"]
     V -->|"true · 单 Agent"| NODES
-    V -.->|"true · pipeline 待实现"| RESTORE["读 plan + _current_step<br/>自动跑剩余步骤"]
+    V -->|"true · pipeline"| RESTORE["读 plan + _current_step<br/>自动跑剩余步骤"]
 
     NODES -.->|"工具调用: 节点写死, 非 function calling"| TOOLS["注册层只决定租户能否用<br/>agent_tool.enabled 热刷新"]
     TOOLS -.-> WS["qa 低置信 → web_search<br/>MCP → 本进程 FastMCP → Tavily"]
     TOOLS -.-> LOCAL["评审: 元数据/慢 SQL<br/>发布: 沙箱<br/>本地插件注册表"]
 
-    classDef pending stroke-dasharray: 5 5,stroke:#d33,color:#d33
-    class TASK,CLAR,PLAN,RP,RESTORE pending
 ```
 
 业务 Agent 内部执行图。三张图都是 DAG、无循环，各自独立 State，统一入口显式透传 messages/summary/tenant_id/user_id/thread_id/turn_id/trace_id，输出单向回流编排层。
@@ -244,21 +242,18 @@ pip install -e ".[dev]"
 # 2) 配置
 cp .env.example .env     # 填 JWT_SECRET、POSTGRES_*、REDIS_*、MILVUS_*、MINIO_*、LLM key
 
-# 3) 中间件
-docker compose up -d     # postgres / redis / milvus / minio（rabbitmq 可选）
-
-# 4) 建表与种子（都要执行）
+# 3) 建表与种子（都要执行；需自备中间件：PostgreSQL / Redis / Milvus / MinIO，RabbitMQ 可选）
 psql -h localhost -U agent -d agent_platform -f scripts/schema.sql
 psql -h localhost -U agent -d agent_platform -f scripts/seed_data.sql
 
-# 5) 启动后端（默认 9800）
+# 4) 启动后端（默认 9800）
 python backend/main.py
 
-# 6) 启动前端
+# 5) 启动前端
 cd dashboard && npm install && npm run dev    # http://localhost:5173
 ```
 
-- 种子账号：`admin / 123456`（超管）
+- 种子账号：`admin / 123456`（超管，仅基建域权限，无业务域权限）；业务演示用 `cd_admin / 123456`（租户 1，含统一咨询等业务权限）
 - 启动会做**模型就绪自检**：`agent_model_registry` 中 `llm / embedding / reranker / classifier` 各至少一条 `enabled=true`，任一缺失会**终止启动**
 - 健康检查 `GET /health?deep=true`；指标 `GET /metrics`
 - 前端代理固定走 `http://127.0.0.1:9800`（Windows 下避免 `localhost` 解析到 IPv6 导致 ECONNREFUSED）
@@ -291,8 +286,8 @@ backend/
   server/        启动装配与各 Manager
 dashboard/       前端（Vite + React + antd）
 scripts/         schema.sql、seed_data.sql、迁移与运维脚本
-docs/            设计与说明文档、图
-tests/           单测（不依赖真实中间件）
+docs/graphs/     架构图
+tests/           单测用替身，含真实中间件回归
 ```
 
 ---
@@ -305,5 +300,5 @@ make format    # ruff format + ruff check --fix
 cd dashboard && npx tsc --noEmit
 ```
 
-- 测试不依赖真实中间件（DAO / 客户端用替身）；
+- 大部分单测用替身（DAO / 客户端），不依赖外部中间件；另有 13 个真实中间件回归测试需本地 PostgreSQL；
 - 覆盖 schema 一致性、权限映射、会话与回放、看板统计、RAG 流程、统一编排等。

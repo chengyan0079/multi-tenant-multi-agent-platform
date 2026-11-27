@@ -1,4 +1,4 @@
-"""入口意图识别 + 流程选择（A 单点 / B 串行 / C 并行 / D 条件）。
+"""入口意图识别 + 流程选择。
 
 - ``classify_intent``：**纯规则**（无 LLM、确定性），供离线评测与编排入口复用。
 - ``classify_as_intent``：适配统一入口 ``classify_fn`` 的桥接层，规则优先，
@@ -83,7 +83,7 @@ def plan_from_decision(decision: dict) -> dict:
 
 
 def decide_flow(agents: list[str]) -> dict:
-    """按命中的 agent 集合选择流程 A/B/C/D。"""
+    """按命中的 agent 集合选择执行流程。"""
     s = set(agents)
     if not s:
         return {"intent": "unknown", "agents": [], "flow": "clarify", "confidence": 0.0}

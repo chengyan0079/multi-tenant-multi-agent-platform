@@ -280,7 +280,7 @@ class RbacDao:
 
     @staticmethod
     async def set_role_permissions(role_id: int, scopes: list[str]) -> None:
-        """覆盖角色权限点：先清空再插入，单事务提交（§6.5 改权限即时生效）。"""
+        """覆盖角色权限点：先清空再插入，单事务提交，改权限即时生效。"""
         async with session_scope() as session:
             await execute_write(session, _DELETE_ROLE_PERMS, {"role_id": role_id})
             for s in scopes:

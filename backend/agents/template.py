@@ -7,20 +7,22 @@
 from __future__ import annotations
 
 import asyncio
+import functools
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Any, Callable, Iterator, Optional, TypedDict
+
+from backend.common.logger import get_logger
 
 
 class ToolNotEnabled(RuntimeError):
     """工具未在该租户启用（应结束流程并向前端提示）。"""
 
-from contextlib import contextmanager
-from dataclasses import dataclass, field
-from typing import Any, Callable, Iterator, Optional, TypedDict
-
 from langgraph.graph import END, START, StateGraph
 
 from backend.agents.base import Agent
 from backend.app_state import app_state
-from backend.orchestration.agent_spec import AgentSpec
 
 
 class BaseAgentState(TypedDict, total=False):
@@ -175,59 +177,24 @@ class AgentTemplate(Agent):
     def flow(self) -> FlowSpec:  # pragma: no cover - 子类实现
         raise NotImplementedError(f"{type(self).__name__} 必须实现 flow()")
 
-    def _debug_wrap(self, name: str, fn: Any) -> Any:
-        """节点级 debug 日志（进入/退出/耗时/异常），用于开发联调观察。"""
-        import functools
-        import json
-        import time
-
-        from backend.common.logger import get_logger
-
+    def _debug_wrap(self, name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
+        """节点耗时与异常日志；同步/异步节点走同一套包装。"""
         log = get_logger(f"agent.{self.agent_type}")
 
-        def _brief(value: Any) -> str:
-            """节点返回结构摘要（截断，避免 messages/大对象刷屏）。"""
-            try:
-                text = json.dumps(value, ensure_ascii=False, default=str)
-            except Exception:  # noqa: BLE001
-                text = str(value)
-            return text if len(text) <= 800 else text[:800] + "...(truncated)"
-
-        if asyncio.iscoroutinefunction(fn):
-
-            @functools.wraps(fn)
-            async def _async_node(*args: Any, **kwargs: Any) -> Any:
-                log.debug(f"node enter: {name}")
-                t0 = time.perf_counter()
-                try:
-                    result = await fn(*args, **kwargs)
-                except Exception as exc:  # noqa: BLE001
-                    log.error(
-                        f"node error: {name} ({time.perf_counter() - t0:.0f}ms) {exc}"
-                    )
-                    raise
-                log.debug(
-                    f"node exit: {name} ({time.perf_counter() - t0:.0f}ms) out={_brief(result)}"
-                )
-                return result
-
-            return _async_node
-
         @functools.wraps(fn)
-        def _sync_node(*args: Any, **kwargs: Any) -> Any:
-            log.debug(f"node enter: {name}")
-            t0 = time.perf_counter()
+        async def _wrapped(*args: Any, **kwargs: Any) -> Any:
+            started = time.perf_counter()
             try:
                 result = fn(*args, **kwargs)
-            except Exception as exc:  # noqa: BLE001
-                log.error(f"node error: {name} ({time.perf_counter() - t0:.0f}ms) {exc}")
+                if asyncio.iscoroutine(result):
+                    result = await result
+            except Exception as exc:  # noqa: BLE001 - 记录后原样抛出，由上层决定降级
+                log.error(f"node error: {name} ({(time.perf_counter() - started):.0f}ms) {exc}")
                 raise
-            log.debug(
-                f"node exit: {name} ({time.perf_counter() - t0:.0f}ms) out={_brief(result)}"
-            )
+            log.debug(f"node done: {name} ({(time.perf_counter() - started):.0f}ms)")
             return result
 
-        return _sync_node
+        return _wrapped
 
     def build_graph(self) -> Any:
         spec = self.flow()
@@ -318,8 +285,8 @@ class AgentTemplate(Agent):
                 result=result,
                 **extra,
             )
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:
+            pass  # 审计日志自身失败无需再写日志，避免递归
 
     # ---------- 工具接入 / 循环 / 降级 ----------
 

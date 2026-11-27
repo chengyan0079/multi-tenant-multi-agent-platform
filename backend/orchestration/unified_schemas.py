@@ -12,12 +12,13 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 # 路由 / 意图
 # --------------------------------------------------------------------------- #
 class InitValuesPayload(BaseModel):
-    """LLM 抽取的入口字段（D17：具体对象，extra='forbid'）。"""
+    """LLM 抽取的入口字段（具体对象，extra='forbid'）。"""
 
     model_config = ConfigDict(extra="forbid")
-    target_position: str | None = None
-    exam_id: str | None = None
-    resume_review_id: str | None = None
+    request_id: str | None = None
+    connection_id: str | None = None
+    sandbox_connection_id: str | None = None
+    target_database: str | None = None
 
 
 class RoutingDecision(BaseModel):
@@ -182,6 +183,7 @@ class RoutingDecisionEvent(_EventBase):
     spec_version: str = ""
     label: str = ""  # 意图标签（评测口径：单 agent / clarify / multi_agent）
     agents: list[str] = Field(default_factory=list)  # 路由到的 agent 集合，多个用列表（评测口径）
+    turn_id: str = ""  # 本轮唯一标识，前端 resume 时必须原样带回（pipeline 断点续跑锚点）
 
 
 class TokenEvent(_EventBase):
@@ -359,7 +361,7 @@ def build_entry_values_model(
     entry_fields: list[EntryField] | tuple[EntryField, ...],
     agent_type: str,
 ) -> type[BaseModel]:
-    """按 spec.entry_fields 生成 EntryValues_<agent_type> 校验模型（D17 约定 2）。
+    """按 spec.entry_fields 生成 EntryValues_<agent_type> 校验模型。
 
     - type 映射到 Python 类型；options 存在时改用受限于可选项的 Enum；
     - required 决定字段是否必填，非必填统一为 Optional 并以 default 兜底；

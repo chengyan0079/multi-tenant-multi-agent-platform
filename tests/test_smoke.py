@@ -10,4 +10,6 @@ def test_registries_instantiate() -> None:
     reg = AgentRegistry()
     orch = Orchestrator(reg)
     plugins = PluginRegistry()
-    assert orch is not None and reg is not None and plugins is not None
+    assert reg.specs() == []
+    assert plugins.plugin_count == 0
+    assert orch._registry is reg  # 构造时确实注入了传入的注册表

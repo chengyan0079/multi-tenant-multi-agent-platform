@@ -1,4 +1,4 @@
-"""Step 2 契约与提示词常量单测（§16 验收 V13/V14）。
+"""入口契约与提示词常量单测。
 
 覆盖：动态 EntryValues 校验、DTO extra='forbid'、UnifiedEvent 判别联合、提示词常量齐全性与渲染。
 """
@@ -20,13 +20,14 @@ from backend.orchestration.unified_schemas import (
 from backend.api.v1.tenant.agent.unified_dtos import UnifiedChatRequest
 from backend.observability.exception import GuardrailError
 from backend.prompts import unified as prompts
+from backend.security import security as security_mod
 from backend.security.security import check_input, check_output
 
 
 def _sample_fields() -> list[EntryField]:
     return [
-        EntryField(name="target_position", label="目标岗位", type=EntryFieldType.STR, required=True),
-        EntryField(name="score", label="分数", type=EntryFieldType.INT, required=False, default=0),
+        EntryField(name="request_id", label="请求编号", type=EntryFieldType.STR, required=True),
+        EntryField(name="connection_id", label="连接标识", type=EntryFieldType.STR, required=False, default=""),
         EntryField(
             name="mode",
             label="模式",
@@ -41,18 +42,18 @@ def test_entry_values_model_construct_and_validate() -> None:
     model = build_entry_values_model(_sample_fields(), "qa")
     assert model.__name__ == "EntryValues_qa"
 
-    inst = model(target_position="后端", score=90, mode="fast")
-    assert inst.target_position == "后端"
-    assert inst.score == 90
+    inst = model(request_id="REQ-1", connection_id="conn-1", mode="fast")
+    assert inst.request_id == "REQ-1"
+    assert inst.connection_id == "conn-1"
     assert inst.mode == "fast"
 
     # enum 取值越界应拒绝
     with pytest.raises(ValidationError):
-        model(target_position="后端", mode="unknown")
+        model(request_id="REQ-1", mode="unknown")
 
     # 必填缺失应拒绝
     with pytest.raises(ValidationError):
-        model(score=90)
+        model(connection_id="conn-1")
 
 
 def test_entry_values_model_cached() -> None:
@@ -135,9 +136,7 @@ def test_prompt_constants_complete_and_render() -> None:
     prompts.TASK_GUIDANCE_TEMPLATE.format(artifact_type="", action_label="")
 
 
-# --------------------------------------------------------------------------- #
-# 护栏（§8.1 接入层）：超长 / Prompt 注入 / 正常；输出护栏放行干净文本
-# --------------------------------------------------------------------------- #
+# 护栏：超长 / Prompt 注入 / 正常；输出护栏放行干净文本
 def test_check_input_overlength_raises():
     with pytest.raises(GuardrailError):
         check_input("x" * 20001)
@@ -149,10 +148,16 @@ def test_check_input_prompt_injection_raises():
 
 
 def test_check_input_normal_passthrough():
-    assert check_input("你好，怎么复习") == "你好，怎么复习"
+    assert check_input("你好，在吗") == "你好，在吗"
     assert check_input("") == ""
 
 
-def test_check_output_passthrough_on_clean_text():
-    # 当前违禁词表为空，干净输出应原样返回（护栏存在但不误杀）
+def test_check_output_blocks_configured_word(monkeypatch):
+    monkeypatch.setattr(security_mod, "_FORBIDDEN", {"违规词"})
+    with pytest.raises(GuardrailError):
+        check_output("这是一段违规词内容")
+
+
+def test_check_output_passthrough_on_clean_text(monkeypatch):
+    monkeypatch.setattr(security_mod, "_FORBIDDEN", {"违规词"})
     assert check_output("这是一段正常的生成结果") == "这是一段正常的生成结果"

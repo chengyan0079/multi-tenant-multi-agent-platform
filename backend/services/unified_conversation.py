@@ -16,7 +16,7 @@ logger = get_logger("unified_conversation")
 
 @dataclass
 class ConversationContext:
-    """load_context 装配结果（均为具体对象 / 列表，D17）。"""
+    """load_context 装配结果（均为具体对象 / 列表）。"""
 
     existing_summary: Optional[str]  # 会话级摘要
     short_term: list[ShortTermTurn]  # 短期窗口
@@ -35,7 +35,6 @@ class UnifiedConversationService:
         extractor: Any = None,
     ) -> None:
         from backend.data.dao.agent.unified_turn_dao import UnifiedTurnDao
-        from backend.common.memory.memory import MemoryStore
         from backend.data.dao.business.long_term_memory_dao import LongTermMemoryDao
         from backend.services.long_term_memory_extractor import LongTermMemoryExtractor
 

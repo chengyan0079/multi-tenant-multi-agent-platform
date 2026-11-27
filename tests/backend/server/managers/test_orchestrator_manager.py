@@ -1,13 +1,12 @@
 """OrchestratorManager.health() 收口测试（无头，mock app_state）。
 
-锁死 §12 R15 / §14 Q6：注册表对象存在但库规格加载失败时，health 必须报 `degraded`
+注册表对象存在但库规格加载失败时，health 必须报 `degraded`
 （能力降级），而非 `down`（仅对象未初始化才 `down`）。
 """
 from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-import pytest
 
 from backend.app_state import app_state
 from backend.server.managers import orchestrator_manager as om_mod

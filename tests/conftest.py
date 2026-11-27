@@ -2,7 +2,7 @@
 
 提供真实 PostgreSQL 夹具：当环境变量 TEST_DATABASE_URL 未配置时，依赖它的测试会
 优雅跳过（本仓无 sqlite 替代——ORM 运行时 SQL 含 PG 专属 NOW()/CAST(...AS JSON)/
-uuid_generate_v4()，见统一咨询设计方案 §16.1 遗留项）。P7 真实回归应在 CI / 本地 PG 下运行。
+uuid_generate_v4()）。真实回归应在 CI / 本地 PG 下运行。
 
 与运行态一致的关键点（backend/data/clients/postgres.py:180）：
 - 连接通过 server_settings 注入 search_path，使裸 SQL 解析到业务专属 schema（默认 unified_schemas）；

@@ -1,4 +1,4 @@
-"""Step 4 真实 PG 回归：AsyncPostgresSaver 真实写入/读取往返（R19 / P0）。
+"""真实 PG 回归：AsyncPostgresSaver 写入/读取往返。
 
 仅 mock DB 连接的 search_path，checkpointer 全部走真实 PostgreSQL：pool 由 psycopg 建立，
 AsyncPostgresSaver.setup() 建表、aput/aget 完成往返。需 TEST_DATABASE_URL。无 PG 环境下跳过。

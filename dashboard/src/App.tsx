@@ -76,7 +76,7 @@ export default function App() {
         <Route path="agent/qa" element={<Navigate to="/agent/qa/files" replace />} />
         <Route path="agent/qa/files" element={<FileList />} />
         <Route path="agent/qa/results" element={<QaResults />} />
-        {/* 统一咨询入口（Step 8）：聊天框 + 会话管理，scope 守卫 */}
+        {/* 统一咨询入口：聊天框 + 会话管理，scope 守卫 */}
         <Route path="consultation" element={<Navigate to="/consultation/chat" replace />} />
         <Route
           path="consultation/chat"

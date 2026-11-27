@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, Query
 
-from backend.api.v1.admin.schemas import EnabledIn, TenantIn, TenantManagerIn
+from backend.api.v1.admin.schemas import EnabledIn, TenantIn
 from backend.common.response import success
 from backend.observability.exception import BizException, ErrCode
 from backend.data.dao.ops.audit_dao import AuditDao

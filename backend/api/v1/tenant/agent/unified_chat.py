@@ -1,4 +1,4 @@
-"""统一咨询入口：对话 / 附件 / 能力卡片（§8.1，scope unified:ask）。
+"""统一咨询入口：对话 / 附件 / 能力卡片（scope unified:ask）。
 
 - POST /unified/chat/stream：SSE 真流式（逐 token/进度），首帧 routing_decision，尾帧 done。
 - POST /unified/chat/stop：best-effort 停止（单进程内存标记，多进程需共享存储）。
@@ -23,7 +23,7 @@ from backend.api.v1.tenant.agent.unified_dtos import (
 from backend.common.response import success
 from backend.middleware.auth import CurrentUser, get_current_user, tenant_of
 from backend.security.rbac import Scope
-from backend.security.security import require_scope
+from backend.security.security import check_input, require_scope
 from backend.services.attachment_service import AttachmentError, upload_attachment
 
 router = APIRouter(prefix="/unified", tags=["unified"])
@@ -77,11 +77,10 @@ async def unified_chat_stream(
     _: object = Depends(require_scope(Scope.UNIFIED_ASK)),
     request: Request = None,
 ):
+    check_input(req.message)
     tenant_id = tenant_of(current)
     app_state = request.app.state.app_state
     graph = unified_deps.build_unified_graph(app_state)
-    spec = app_state.agent_registry.spec_for(req.agent_type) if req.agent_type else None
-    accept_exts = spec.accept_files if spec else None
 
     async def event_gen():
         _STOP_FLAGS.pop(req.session_id, None)
@@ -323,7 +322,7 @@ class ResumeChatRequest(BaseModel):
     agent_type: str
     approved: bool = True
     comment: str | None = None
-    turn_id: str | None = None  # pipeline 断点续跑用；不传则从 thread_id 末段解析
+    turn_id: str | None = None  # pipeline 断点续跑必填：取 routing_decision 首帧的 turn_id
     session_id: str | None = None
 
 
@@ -424,75 +423,105 @@ async def unified_chat_resume(
                 default=str,
             )
         }
-        # pipeline 断点续跑：本轮是串行中的一步时，按 turn 表里的 plan 决定终止或继续
-        try:
-            turn_id = req.turn_id or req.thread_id.rsplit(":", 1)[-1]
+        # pipeline 断点续跑：turn_id 必须是首帧回传的真实主键，不从 thread_id 猜
+        if req.turn_id:
             from backend.data.dao.agent.unified_turn_dao import UnifiedTurnDao
 
             row = await UnifiedTurnDao.get_by_id(
-                turn_id, tenant_id=int(current.tenant_id), user_id=int(current.user_id)
+                req.turn_id, tenant_id=int(current.tenant_id), user_id=int(current.user_id)
             )
-            routing = (row or {}).get("routing") or {}
-            if isinstance(routing, str):
-                import json as _json
+            if row is None:
+                yield {
+                    "data": json.dumps(
+                        {
+                            "type": "error",
+                            "code": "PIPELINE_STATE_MISSING",
+                            "message": "找不到本轮的流水状态，无法续跑，请重新发起请求",
+                        },
+                        ensure_ascii=False,
+                    )
+                }
+                yield {"data": json.dumps({"type": "done"}, ensure_ascii=False)}
+                return
+            try:
+                routing = row.get("routing") or {}
+                if isinstance(routing, str):
+                    import json as _json
 
-                routing = _json.loads(routing)
-            plan = routing.get("plan") if isinstance(routing, dict) else None
-            if plan and plan.get("steps"):
-                if not req.approved:
-                    yield {
-                        "data": json.dumps(
-                            {
-                                "type": "pipeline_result",
-                                "content": "",
-                                "status": "rejected",
-                                "stopped_at": req.agent_type,
-                            },
-                            ensure_ascii=False,
-                        )
-                    }
-                else:
-                    current_step = int((state.get("_pipeline_current_step") or 0))
-                    remaining = list(plan["steps"])[current_step:]
-                    if remaining:
-                        rest_plan = {"type": "sequence", "steps": remaining}
-                        carry = {
-                            "query": str(state.get("answer") or state.get("query") or ""),
-                            "messages": [],
-                            "tenant_id": int(current.tenant_id),
-                            "user_id": int(current.user_id),
-                            "session_id": req.session_id or "",
-                            "thread_id": (row or {}).get("thread_id") or req.thread_id,
-                            "turn_id": turn_id,
-                            "trace_id": (row or {}).get("trace_id") or "",
-                        }
-                        rest = await orch.run_plan(rest_plan, carry["thread_id"], carry)
-                        for item in rest.get("_step_results") or []:
-                            yield {
-                                "data": json.dumps(
-                                    {
-                                        "type": "pipeline_step_result",
-                                        "step": item.get("step"),
-                                        "agent_type": item.get("agent_type"),
-                                        "content": item.get("content"),
-                                    },
-                                    ensure_ascii=False,
-                                )
-                            }
+                    routing = _json.loads(routing)
+                plan = routing.get("plan") if isinstance(routing, dict) else None
+            except Exception as exc:  # noqa: BLE001 - 状态损坏必须暴露，不静默跳过
+                from backend.common.logger import get_logger as _get_logger
+
+                _get_logger("unified_chat").exception("pipeline 续跑状态解析失败")
+                yield {
+                    "data": json.dumps(
+                        {
+                            "type": "error",
+                            "code": "PIPELINE_STATE_INVALID",
+                            "message": f"流水状态损坏: {exc}",
+                        },
+                        ensure_ascii=False,
+                    )
+                }
+                yield {"data": json.dumps({"type": "done"}, ensure_ascii=False)}
+                return
+            try:
+                if plan and plan.get("steps"):
+                    if not req.approved:
                         yield {
                             "data": json.dumps(
                                 {
                                     "type": "pipeline_result",
-                                    "content": str(rest.get("content") or ""),
-                                    "status": "done",
+                                    "content": "",
+                                    "status": "rejected",
+                                    "stopped_at": req.agent_type,
                                 },
                                 ensure_ascii=False,
                             )
                         }
-        except Exception as exc:  # noqa: BLE001 - 续跑失败只告警，主 result_card 已发出
-            from backend.common.logger import get_logger as _get_logger
+                    else:
+                        current_step = int((state.get("_pipeline_current_step") or 0))
+                        remaining = list(plan["steps"])[current_step:]
+                        if remaining:
+                            rest_plan = {"type": "sequence", "steps": remaining}
+                            carry = {
+                                "query": str(state.get("answer") or state.get("query") or ""),
+                                "messages": [],
+                                "tenant_id": int(current.tenant_id),
+                                "user_id": int(current.user_id),
+                                "session_id": req.session_id or "",
+                                "thread_id": row.get("thread_id") or req.thread_id,
+                                "turn_id": req.turn_id,
+                                "trace_id": row.get("trace_id") or "",
+                            }
+                            rest = await orch.run_plan(rest_plan, carry["thread_id"], carry)
+                            for item in rest.get("_step_results") or []:
+                                yield {
+                                    "data": json.dumps(
+                                        {
+                                            "type": "pipeline_step_result",
+                                            "step": item.get("step"),
+                                            "agent_type": item.get("agent_type"),
+                                            "content": item.get("content"),
+                                        },
+                                        ensure_ascii=False,
+                                    )
+                                }
+                            yield {
+                                "data": json.dumps(
+                                    {
+                                        "type": "pipeline_result",
+                                        "content": str(rest.get("content") or ""),
+                                        "status": "done",
+                                    },
+                                    ensure_ascii=False,
+                                )
+                            }
+            except Exception as exc:  # noqa: BLE001 - 续跑失败只告警，主 result_card 已发出
+                from backend.common.logger import get_logger as _get_logger
 
-            _get_logger("unified_chat").warning(f"pipeline resume 续跑失败: {exc}")
+                _get_logger("unified_chat").warning(f"pipeline resume 续跑失败: {exc}")
 
         yield {"data": json.dumps({"type": "done"}, ensure_ascii=False)}
 
@@ -580,8 +609,10 @@ async def unified_tool_enabled(
         from backend.server.managers.plugin_manager import reload_plugins
 
         await reload_plugins()
-    except Exception:  # noqa: BLE001 - 刷新失败不影响本次状态更新
-        pass
+    except Exception as exc:  # noqa: BLE001 - 状态已更新但热刷新未生效，需留痕
+        from backend.common.logger import get_logger as _log
+
+        _log("unified_chat").warning(f"插件热刷新失败 | tool={tool_id} | {exc}")
     return success({"ok": True, "id": tool_id, "enabled": body.enabled})
 
 

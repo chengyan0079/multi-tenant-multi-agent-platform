@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
 
 from backend.app_state import app_state, get_tenant_id, get_user_id
 from backend.common.logger import get_logger
@@ -37,7 +36,7 @@ class MemoryStore:
     async def push_short(self, thread_id: str, message: ShortTermTurn) -> None:
         """追加一条短期记忆到滚动窗口（Redis t:{tenant}:u:{user}:session:{thread}）。
 
-        入参为 Pydantic 具体对象（D17），Redis 内仍以 JSON 字符串存储，序列化只在本方法内完成。
+        入参为 Pydantic 具体对象，Redis 内仍以 JSON 字符串存储，序列化只在本方法内完成。
         """
         if app_state.redis is None:
             return
@@ -49,7 +48,7 @@ class MemoryStore:
         await app_state.redis.expire(key, SHORT_TTL_S)
 
     async def get_short(self, thread_id: str, limit: int = 20) -> list[ShortTermTurn]:
-        """读取最近 limit 条短期记忆，返回 Pydantic 具体对象（D17）。"""
+        """读取最近 limit 条短期记忆，返回 Pydantic 具体对象。"""
         if app_state.redis is None:
             return []
         key = _session_key(thread_id)

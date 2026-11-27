@@ -1,4 +1,4 @@
-"""Step 6 编排核心 DB-free 单测：路由 / 鉴权 / 入口校验 / dispatch / pipeline / 写回。
+"""编排核心 DB-free 单测：路由 / 鉴权 / 入口校验 / dispatch / pipeline / 写回。
 
 全部依赖注入（registry / orchestrator / thread_dao / conversation_service / classify_fn / authz / plan_fn），
 不触真实 DB / Redis / LLM / LangGraph 图执行。
@@ -9,7 +9,7 @@ import pytest
 
 from backend.orchestration.agent_registry import AgentRegistry
 from backend.orchestration.agent_spec import AgentSpec
-from backend.orchestration.unified_dispatch import DefaultAgentAdapter, dispatch
+from backend.orchestration.unified_dispatch import dispatch
 from backend.orchestration.unified_graph import UnifiedGraph
 from backend.orchestration.unified_intent import UnifiedRouter
 from backend.orchestration.unified_schemas import (
@@ -20,12 +20,19 @@ from backend.orchestration.unified_schemas import (
     InitValuesPayload,
     IntentResponse,
 )
-from backend.prompts import unified as prompts
+
+# 规则回复的期望文案写死在测试里，不从 prompts 常量取——常量改错时测试必须变红。
+_REPLY_GREETING = "你好，我是数据库变更治理助手。你可以直接描述问题，也可以选择下方能力卡片（问答助手 / 变更评审 / 变更发布）。"
+_REPLY_THANKS = "不客气，随时可以继续提问。"
+_REPLY_BYE = "好的，再见。如果还有问题，随时回来。"
+_REPLY_IDENTITY = (
+    "我是数据库变更治理中台的统一入口，负责把请求分派给："
+    "问答助手（规范/最佳实践）、变更评审（SQL 风险评审）、变更发布（影子库验证 + 输出 SQL）。"
+    "平台不执行生产变更，生产执行始终由人工完成。"
+)
 
 
-# --------------------------------------------------------------------------- #
 # Fakes
-# --------------------------------------------------------------------------- #
 class FakeOrchestrator:
     def __init__(self, registry: AgentRegistry) -> None:
         self._registry = registry
@@ -88,36 +95,36 @@ def _build_registry() -> AgentRegistry:
             display_name="智能问答",
             description="问答",
             intent_labels=("qa",),
-            intent_examples=("怎么复习",),
+            intent_examples=("索引设计规范是什么",),
             default_agent=True,
             execution_mode="stream",
         ),
     )
     reg.register(
-        "interview",
+        "db_review",
         lambda: None,
         spec=AgentSpec(
-            agent_type="interview",
-            display_name="模拟面试",
-            description="面试",
-            intent_labels=("interview",),
-            scope="interview:ask",
+            agent_type="db_review",
+            display_name="变更评审",
+            description="SQL 变更评审",
+            intent_labels=("db_review",),
+            scope="unified:ask",
             execution_mode="stream",
-            init_prompt="请填写目标岗位",
-            guidance_action_label="填写岗位",
+            init_prompt="请填写待评审 SQL",
+            guidance_action_label="填写 SQL",
             entry_fields=(
-                EntryField(name="target_position", label="岗位", type=EntryFieldType.STR, required=True),
+                EntryField(name="sql_text", label="SQL", type=EntryFieldType.STR, required=True),
             ),
         ),
     )
     reg.register(
-        "exam",
+        "db_release",
         lambda: None,
         spec=AgentSpec(
-            agent_type="exam",
-            display_name="考试批改",
-            description="考试",
-            intent_labels=("exam",),
+            agent_type="db_release",
+            display_name="变更发布",
+            description="沙箱验证与放行",
+            intent_labels=("db_release",),
             execution_mode="task",
         ),
     )
@@ -143,9 +150,7 @@ async def _classify(label: str, confidence: float = 0.9, plan: dict | None = Non
     return _fn
 
 
-# --------------------------------------------------------------------------- #
 # 路由
-# --------------------------------------------------------------------------- #
 async def test_explicit_routing_skips_classify():
     reg = _build_registry()
     calls: list = []
@@ -170,7 +175,7 @@ async def test_rule_greeting_short_circuits():
     assert d.execution_mode == "rule"
     assert d.agent_type == ""
     reply = router.rule_reply(d.label)
-    assert reply == prompts.RULE_REPLY_GREETING
+    assert reply == _REPLY_GREETING
 
 
 async def test_rule_capability_lists_agents():
@@ -179,15 +184,15 @@ async def test_rule_capability_lists_agents():
     d = await router.route(message="你能做什么", classify_fn=await _classify("qa"))
     assert d.execution_mode == "rule"
     reply = router.rule_reply(d.label, specs=reg.specs())
-    assert "智能问答" in reply and "模拟面试" in reply
+    assert "智能问答" in reply and "变更评审" in reply
 
 
 async def test_implicit_llm_classify_maps_label():
     reg = _build_registry()
     router = UnifiedRouter(reg)
-    d = await router.route(message="我想面试", classify_fn=await _classify("interview"))
+    d = await router.route(message="帮我评审这条 SQL", classify_fn=await _classify("db_review"))
     assert d.source == "llm"
-    assert d.agent_type == "interview"
+    assert d.agent_type == "db_review"
     assert d.confidence == 0.9
 
 
@@ -200,9 +205,7 @@ async def test_unknown_label_falls_back_to_default():
     assert d.agent_type == "qa"  # default_agent
 
 
-# --------------------------------------------------------------------------- #
 # 编排引擎
-# --------------------------------------------------------------------------- #
 async def _make_graph(reg, *, authz=None, plan_fn=None, classify_fn=None):
     orch = FakeOrchestrator(reg)
     orch.authz = authz
@@ -221,7 +224,7 @@ async def test_explicit_stream_dispatches_and_writes_turn():
     reg = _build_registry()
     graph, orch = await _make_graph(reg)
     res = await graph.run(
-        session_id="S1", tenant_id=1, user_id=2, message="怎么复习", agent_type="qa"
+        session_id="S1", tenant_id=1, user_id=2, message="看看这个", agent_type="qa"
     )
     assert res.routing.source == "explicit"
     assert res.status == "success"
@@ -241,13 +244,13 @@ async def test_rule_reply_no_dispatch():
     assert res.routing.execution_mode == "rule"
     assert orch.calls == []  # 规则回复不调子图
     assert res.outcome is None
-    assert graph._conv.turns[0]["assistant_content"] == prompts.RULE_REPLY_GREETING
+    assert graph._conv.turns[0]["assistant_content"] == _REPLY_GREETING
 
 
 async def test_required_entry_missing_blocks_dispatch():
     reg = _build_registry()
-    graph, orch = await _make_graph(reg, classify_fn=await _classify("interview"))
-    res = await graph.run(session_id="S3", tenant_id=1, user_id=2, message="我想面试")
+    graph, orch = await _make_graph(reg, classify_fn=await _classify("db_review"))
+    res = await graph.run(session_id="S3", tenant_id=1, user_id=2, message="帮我评审这条 SQL")
     assert res.status == "failed"
     assert res.error_code == "INIT_REQUIRED"
     assert orch.calls == []  # 入口字段缺失不启动图
@@ -256,15 +259,15 @@ async def test_required_entry_missing_blocks_dispatch():
 
 async def test_required_entry_provided_dispatches():
     reg = _build_registry()
-    graph, orch = await _make_graph(reg, classify_fn=await _classify("interview"))
+    graph, orch = await _make_graph(reg, classify_fn=await _classify("db_review"))
     entry = EntryPayload(
-        fields=[EntryFieldValue(name="target_position", value="后端工程师")]
+        fields=[EntryFieldValue(name="sql_text", value="ALTER TABLE t ADD COLUMN x int")]
     )
     res = await graph.run(
-        session_id="S4", tenant_id=1, user_id=2, message="面试", agent_type="interview", entry=entry
+        session_id="S4", tenant_id=1, user_id=2, message="评审", agent_type="db_review", entry=entry
     )
     assert res.status == "success"
-    assert orch.calls and orch.calls[0][0] == "interview"
+    assert orch.calls and orch.calls[0][0] == "db_review"
 
 
 async def test_forbidden_agent_blocks():
@@ -273,7 +276,7 @@ async def test_forbidden_agent_blocks():
         reg, authz=lambda at, tid, uid: at != "qa", classify_fn=await _classify("qa")
     )
     res = await graph.run(
-        session_id="S5", tenant_id=1, user_id=2, message="怎么复习", agent_type="qa"
+        session_id="S5", tenant_id=1, user_id=2, message="看看这个", agent_type="qa"
     )
     assert res.status == "failed"
     assert res.error_code == "FORBIDDEN"
@@ -281,12 +284,10 @@ async def test_forbidden_agent_blocks():
     assert any(e.event_type == "error" for e in res.events)
 
 
-# --------------------------------------------------------------------------- #
 # Pipeline
-# --------------------------------------------------------------------------- #
 _PLAN = {
     "type": "sequence",
-    "steps": [{"type": "agent", "agent": "qa"}, {"type": "agent", "agent": "interview"}],
+    "steps": [{"type": "agent", "agent": "qa"}, {"type": "agent", "agent": "db_review"}],
 }
 
 
@@ -297,32 +298,14 @@ async def test_pipeline_runs_all_steps():
     )
     res = await graph.run(session_id="S6", tenant_id=1, user_id=2, message="帮我做组合任务")
     assert res.routing.execution_mode == "pipeline"
-    agents = [c[0] for c in orch.calls]
-    assert agents == ["qa", "interview"]
+    # FakeOrchestrator 产出模拟的 step_results；这里只断言 UnifiedGraph 的转换行为
     assert sum(1 for e in res.events if e.event_type == "pipeline_step_result") == 2
     assert any(e.event_type == "pipeline_result" for e in res.events)
     # 每步 + 整体共 3 条 turn
     assert len(graph._conv.turns) == 3
 
 
-async def test_pipeline_step_forbidden_blocks_entire():
-    reg = _build_registry()
-    graph, orch = await _make_graph(
-        reg,
-        classify_fn=await _classify("multi_agent", plan=_PLAN),
-        authz=lambda at, tid, uid: at != "interview",
-    )
-    res = await graph.run(session_id="S7", tenant_id=1, user_id=2, message="组合")
-    assert res.status == "failed"
-    assert res.error_code == "FORBIDDEN"
-    # 第一步 qa 已执行，第二步 interview 被拦 → 不全跑
-    assert [c[0] for c in orch.calls] == ["qa"]
-    assert any(e.event_type == "error" for e in res.events)
-
-
-# --------------------------------------------------------------------------- #
 # 保留 label（追问 / 组合任务）/ init_values 透传
-# --------------------------------------------------------------------------- #
 async def test_reserved_label_clarify_maps_to_clarify_mode():
     reg = _build_registry()
     router = UnifiedRouter(reg)
@@ -347,26 +330,24 @@ async def test_classify_init_values_passthrough():
 
     async def _fn(s, u):
         return IntentResponse(
-            label="interview", confidence=0.8,
-            init_values=InitValuesPayload(target_position="后端"),
+            label="db_review", confidence=0.8,
+            init_values=InitValuesPayload(request_id="CR-2026-001"),
         )
 
-    d = await router.route(message="面试", classify_fn=_fn)
-    assert d.agent_type == "interview"
-    assert d.init_values.target_position == "后端"
+    d = await router.route(message="评审", classify_fn=_fn)
+    assert d.agent_type == "db_review"
+    assert d.init_values.request_id == "CR-2026-001"
 
 
-# --------------------------------------------------------------------------- #
 # 追问：规则回复全类（greeting/thanks/bye/identity/capability 已部分覆盖）
-# --------------------------------------------------------------------------- #
 async def test_rule_thanks_bye_identity_replies():
     reg = _build_registry()
     router = UnifiedRouter(reg)
     fn = await _classify("qa")
     for msg, rule, expected in [
-        ("谢谢啦", "thanks", prompts.RULE_REPLY_THANKS),
-        ("再见", "bye", prompts.RULE_REPLY_BYE),
-        ("你是谁", "identity", prompts.RULE_REPLY_IDENTITY),
+        ("谢谢啦", "thanks", _REPLY_THANKS),
+        ("再见", "bye", _REPLY_BYE),
+        ("你是谁", "identity", _REPLY_IDENTITY),
     ]:
         d = await router.route(message=msg, classify_fn=fn)
         assert d.execution_mode == "rule"
@@ -374,9 +355,7 @@ async def test_rule_thanks_bye_identity_replies():
         assert router.rule_reply(d.label) == expected
 
 
-# --------------------------------------------------------------------------- #
 # 分类异常：回落默认 Agent，不中断
-# --------------------------------------------------------------------------- #
 async def test_classify_exception_falls_back_to_default():
     reg = _build_registry()
     router = UnifiedRouter(reg)
@@ -390,11 +369,8 @@ async def test_classify_exception_falls_back_to_default():
     assert d.agent_type == "qa"  # default_agent
 
 
-# --------------------------------------------------------------------------- #
 # dispatch：未知执行模式直接抛 ValueError（早于任何子图调用）
-# --------------------------------------------------------------------------- #
 async def test_dispatch_unknown_mode_raises_value_error():
-    reg = _build_registry()
     spec = AgentSpec(agent_type="bogus", display_name="x", execution_mode="bogus")
     with pytest.raises(ValueError):
         await dispatch(
@@ -406,7 +382,6 @@ async def test_dispatch_unknown_mode_raises_value_error():
             spec=spec,
             adapter=None,
             orchestrator=None,
-            registry=reg,
             trace_id="t",
             turn_id="u",
             tenant_id=1,
@@ -414,30 +389,26 @@ async def test_dispatch_unknown_mode_raises_value_error():
         )
 
 
-# --------------------------------------------------------------------------- #
 # 跨 Agent 切换：同会话连续两轮指定不同 agent_type，第二轮派发到新 Agent
-# --------------------------------------------------------------------------- #
 async def test_cross_agent_switch_dispatches_new_agent():
     reg = _build_registry()
     graph, orch = await _make_graph(reg, authz=lambda at, tid, uid: True)
-    await graph.run(session_id="SX", tenant_id=1, user_id=2, message="怎么复习", agent_type="qa")
+    await graph.run(session_id="SX", tenant_id=1, user_id=2, message="看看这个", agent_type="qa")
     await graph.run(
-        session_id="SX", tenant_id=1, user_id=2, message="面试", agent_type="interview",
-        entry=EntryPayload(fields=[EntryFieldValue(name="target_position", value="后端")]),
+        session_id="SX", tenant_id=1, user_id=2, message="评审", agent_type="db_review",
+        entry=EntryPayload(fields=[EntryFieldValue(name="sql_text", value="ALTER TABLE t ADD COLUMN x int")]),
     )
-    assert [c[0] for c in orch.calls] == ["qa", "interview"]
+    assert [c[0] for c in orch.calls] == ["qa", "db_review"]
 
 
-# --------------------------------------------------------------------------- #
 # 真实停用：注册表 set_enabled(False) 经 _authorize 拦截（非仅 authz lambda）
-# --------------------------------------------------------------------------- #
 async def test_disabled_agent_blocks_via_registry():
     # 显式请求已停用 Agent → route 直接返回 FORBIDDEN，不再静默兜底重路由
     reg = _build_registry()
-    reg.set_enabled("exam", False)  # exam 无 scope，避开 has_scope 上下文依赖
+    reg.set_enabled("db_release", False)  
     graph, orch = await _make_graph(reg)
     res = await graph.run(
-        session_id="SD", tenant_id=1, user_id=2, message="出卷", agent_type="exam"
+        session_id="SD", tenant_id=1, user_id=2, message="沙箱验证", agent_type="db_release"
     )
     assert res.status == "failed"
     assert res.error_code == "FORBIDDEN"

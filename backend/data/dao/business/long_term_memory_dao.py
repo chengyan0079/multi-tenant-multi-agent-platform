@@ -23,7 +23,7 @@ class LongTermMemoryDao:
     ) -> str:
         """写入一条长记忆，返回新行 id（UUID 字符串）。
 
-        embedding_id 默认为空串：长记忆当前不挂向量，预留给后续语义召回（按用户要求保留该列）。
+        embedding_id 默认为空串：长记忆当前不挂向量，该列保留供后续语义召回使用。
         """
         async with session_scope() as session:
             row = await fetch_one(
@@ -54,7 +54,7 @@ class LongTermMemoryDao:
         block: str | None = None,
         limit: int = 50,
     ) -> list[LongTermMemoryBlock]:
-        """按 (租户, 用户, 智能体[, block]) 读取最近 limit 条长记忆，返回 Pydantic 具体对象（D17）。"""
+        """按 (租户, 用户, 智能体[, block]) 读取最近 limit 条长记忆，返回 Pydantic 具体对象。"""
         where = (
             "tenant_id IS NOT DISTINCT FROM :tenant_id "
             "AND user_id IS NOT DISTINCT FROM :user_id "

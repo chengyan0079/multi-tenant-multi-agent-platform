@@ -1,4 +1,4 @@
-"""鉴权核心单测：token 单源 + 超管/租户分支（见 docs/登录与权限校验说明.md §4）。
+"""鉴权核心单测：token 单源 + 超管/租户分支。
 
 不走真实 DB：DAO 层用 AsyncMock 替换，验证 get_current_user 的分支选择与上下文写入。
 """

@@ -3,12 +3,10 @@
 from backend.broker.handlers.audit import handle_audit_flush
 from backend.broker.handlers.qa_parse import handle_qa_parse
 from backend.broker.handlers.qa_ragas import handle_qa_ragas_review
-from backend.broker.handlers.notify import handle_notify_send
 from backend.broker.types import TaskType
 
 HANDLERS: dict[TaskType, object] = {
     TaskType.AUDIT_FLUSH: handle_audit_flush,
-    TaskType.NOTIFY_SEND: handle_notify_send,
     TaskType.QA_PARSE: handle_qa_parse,
     TaskType.QA_RAGAS_REVIEW: handle_qa_ragas_review,
 }

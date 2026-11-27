@@ -5,7 +5,7 @@ install:
 	conda activate agent_platform && pip install -e ".[dev]"
 
 dev:
-	uvicorn backend.main:app --reload --port 8000
+	uvicorn backend.main:app --reload --port 9800
 
 format:
 	ruff format backend tests

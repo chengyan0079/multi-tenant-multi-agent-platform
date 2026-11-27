@@ -32,7 +32,8 @@ async def is_chat_stopped(tenant_id: int, user_id: int, session_id: str) -> bool
         return False
     try:
         return bool(await redis.get(_key(tenant_id, user_id, session_id)))
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - 停止标记读取失败不阻断生成，但需留痕
+        logger.warning(f"qa_chat_stop.read_failed | session={session_id} | {exc}")
         return False
 
 
@@ -43,5 +44,5 @@ async def clear_chat_stop(tenant_id: int, user_id: int, session_id: str) -> None
         return
     try:
         await redis.delete(_key(tenant_id, user_id, session_id))
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - 停止标记清理失败不阻断生成，但需留痕
+        logger.warning(f"qa_chat_stop.clear_failed | session={session_id} | {exc}")

@@ -19,8 +19,8 @@ try:
     from dotenv import load_dotenv
 
     load_dotenv(BASE_DIR / ".env", override=False)
-except Exception:  # python-dotenv 缺失时跳过，回退到进程已有环境变量
-    pass
+except Exception as exc:  # python-dotenv 缺失时跳过，回退到进程已有环境变量
+    print(f"[config] .env 加载跳过: {exc}")
 
 # 模块级单例：导入即加载并校验（校验失败直接抛错 fail-fast）
 config: AppSettings = AppSettings()

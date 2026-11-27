@@ -94,3 +94,15 @@ async def test_run_plan_rejects_unregistered_agent():
 
     with pytest.raises(TenantError):
         await orch.run_plan(plan, "U", {"turn_id": "T3"})
+
+
+@pytest.mark.asyncio
+async def test_run_plan_rejects_disabled_agent():
+    """已注册但停用的 Agent 同样被拦截（租户未开通）。"""
+    reg = _registry()
+    reg.set_enabled("db_release", False)
+    orch = Orchestrator(reg)
+    plan = {"type": "sequence", "steps": [{"type": "agent", "agent": "db_release"}]}
+
+    with pytest.raises(TenantError, match="未注册或未启用"):
+        await orch.run_plan(plan, "U", {"turn_id": "T4"})

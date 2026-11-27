@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 
 from backend.common.logger import get_logger
@@ -18,7 +18,7 @@ from backend.prompts import unified as prompts
 logger = get_logger("agent_registry")
 
 _AGENT_TYPE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
-_RESERVED_LABELS = frozenset({"clarify", "multi_agent"})
+RESERVED_LABELS = frozenset({"clarify", "multi_agent"})
 _VALID_EXEC_MODES = frozenset({"stream", "task", "clarify", "pipeline"})
 _VALID_ENTRY_TYPES = frozenset({t.value for t in EntryFieldType})
 
@@ -54,14 +54,13 @@ class AgentRegistry:
         self._label_to_agent: Dict[str, str] = {}
         self._scope_by_agent: Dict[str, str] = {}
         self._entry_models: Dict[str, type] = {}
-        self._specs_snapshot: List[AgentSpec] = []
-        # 库规格是否成功加载；False 表示 load_from_db 失败、降级为仅代码注册值（R15/Q6）
+        # 库规格是否成功加载；False 表示 load_from_db 失败、降级为仅代码注册值
         self._db_loaded: bool = False
 
     async def start(self) -> None:
         """启动：从库加载 Agent 元数据与租户策略（失败仅告警，不阻断启动）。"""
         await self.load_from_db()
-        self.validate_specs()  # 启动期 fail-fast（V1–V14 可达项）
+        self.validate_specs()  # 启动期 fail-fast
 
     async def load_from_db(self) -> None:
         """从 DB 加载注册：只对 agent 表中 enabled=true 的 (tenant, agent_type) 生效。"""
@@ -186,7 +185,7 @@ class AgentRegistry:
 
     @property
     def db_loaded(self) -> bool:
-        """库规格是否成功加载；False 表示降级为仅代码注册 Agent 可用（R15/Q6）。"""
+        """库规格是否成功加载；False 表示降级为仅代码注册 Agent 可用。"""
         return self._db_loaded
 
     def spec_for(self, agent_type: str) -> Optional[AgentSpec]:
@@ -203,7 +202,7 @@ class AgentRegistry:
         return meta.spec
 
     def get_entry_model(self, agent_type: str):
-        """取动态生成的入口校验模型（Step 2 build_entry_values_model 产物）。"""
+        """取动态生成的入口校验模型。"""
         return self._entry_models.get(agent_type)
 
     def label_to_agent(self, label: str) -> Optional[str]:
@@ -236,7 +235,7 @@ class AgentRegistry:
             if spec is None:
                 continue
             for label in spec.intent_labels:
-                if label in _RESERVED_LABELS:
+                if label in RESERVED_LABELS:
                     continue
                 label_map[label] = spec.agent_type
             if spec.scope:
@@ -248,76 +247,73 @@ class AgentRegistry:
         self._label_to_agent = label_map
         self._scope_by_agent = scope_map
         self._entry_models = entry_models
-        self._specs_snapshot = [
-            m.spec for m in self._agents.values() if m.spec is not None
-        ]
 
     def validate_specs(self) -> None:
-        """启动期 fail-fast 校验（§3.5 V1–V14 可达项）。
+        """启动期 fail-fast 校验。
 
-        依赖 Step 7/10 的白名单与预算项（V6/V7/V10/V11）本步仅告警，待接回 fail-fast。
+        白名单与预算项暂只告警，不阻断启动。
         """
         from backend.security.rbac import VALID_SCOPES
 
         specs = [m.spec for m in self._agents.values() if m.spec is not None]
 
-        # V1 agent_type 唯一/格式
+        # agent_type 唯一/格式
         seen: set[str] = set()
         for s in specs:
             if not s.agent_type or not _AGENT_TYPE_RE.match(s.agent_type):
-                raise ValueError(f"[V1] 非法 agent_type: {s.agent_type!r}")
+                raise ValueError(f"非法 agent_type: {s.agent_type!r}")
             if s.agent_type in seen:
-                raise ValueError(f"[V1] 重复 agent_type: {s.agent_type}")
+                raise ValueError(f"重复 agent_type: {s.agent_type}")
             seen.add(s.agent_type)
 
-        # V2 恰有一个 default_agent
+        # 恰有一个 default_agent
         defaults = [s for s in specs if s.default_agent]
         if len(defaults) != 1:
-            raise ValueError(f"[V2] default_agent 必须恰有 1 个，实际 {len(defaults)}")
+            raise ValueError(f"default_agent 必须恰有 1 个，实际 {len(defaults)}")
 
-        # V3 intent_labels 全局唯一且不占内建 label
+        # intent_labels 全局唯一且不占内建 label
         label_map: Dict[str, str] = {}
         for s in specs:
             for label in s.intent_labels:
-                if label in _RESERVED_LABELS:
-                    raise ValueError(f"[V3] 占用了内建 label: {label}")
+                if label in RESERVED_LABELS:
+                    raise ValueError(f"占用了内建 label: {label}")
                 if label in label_map:
                     raise ValueError(
-                        f"[V3] intent_labels 重复: {label}（{label_map[label]} / {s.agent_type}）"
+                        f"intent_labels 重复: {label}（{label_map[label]} / {s.agent_type}）"
                     )
                 label_map[label] = s.agent_type
 
-        # V4 scope/menu_scope 在合法集合内
+        # scope/menu_scope 在合法集合内
         for s in specs:
             if s.scope and s.scope not in VALID_SCOPES:
-                raise ValueError(f"[V4] scope 不在 VALID_SCOPES: {s.scope}")
+                raise ValueError(f"scope 不在 VALID_SCOPES: {s.scope}")
             if s.menu_scope and s.menu_scope not in VALID_SCOPES:
-                raise ValueError(f"[V4] menu_scope 不在 VALID_SCOPES: {s.menu_scope}")
+                raise ValueError(f"menu_scope 不在 VALID_SCOPES: {s.menu_scope}")
 
-        # V5 execution_mode 合法
+        # execution_mode 合法
         for s in specs:
             if s.execution_mode not in _VALID_EXEC_MODES:
-                raise ValueError(f"[V5] 非法 execution_mode: {s.execution_mode}")
+                raise ValueError(f"非法 execution_mode: {s.execution_mode}")
 
-        # V8 每个注册 Agent 都有非空 spec
+        # 每个注册 Agent 都有非空 spec
         for at, meta in self._agents.items():
             if meta.spec is None:
-                raise ValueError(f"[V8] Agent {at} 未提供 spec")
+                raise ValueError(f"Agent {at} 未提供 spec")
 
-        # V13 动态入口校验模型可构造并对样例校验；entry 字段类型受约束
+        # 动态入口校验模型可构造并对样例校验；entry 字段类型受约束
         for s in specs:
             for ef in s.entry_fields:
                 if ef.type.value not in _VALID_ENTRY_TYPES:
-                    raise ValueError(f"[V13] {s.agent_type} 入口字段类型非法: {ef.type}")
+                    raise ValueError(f"{s.agent_type} 入口字段类型非法: {ef.type}")
             if s.entry_fields:
                 model = build_entry_values_model(list(s.entry_fields), s.agent_type)
                 sample = {ef.name: _sample_value(ef) for ef in s.entry_fields}
                 try:
                     model(**sample)
                 except Exception as exc:  # noqa: BLE001
-                    raise ValueError(f"[V13] {s.agent_type} 动态模型样例校验失败: {exc}")
+                    raise ValueError(f"{s.agent_type} 动态模型样例校验失败: {exc}")
 
-        # V14 提示词常量齐全非空，且路由提示词可渲染
+        # 提示词常量齐全非空，且路由提示词可渲染
         required_prompts = [
             "ROUTE_SYSTEM_PROMPT", "ROUTE_TURN_TEMPLATE", "RULE_REPLY_GREETING",
             "RULE_REPLY_THANKS", "RULE_REPLY_BYE", "RULE_REPLY_IDENTITY",
@@ -327,35 +323,35 @@ class AgentRegistry:
         ]
         for name in required_prompts:
             if not getattr(prompts, name):
-                raise ValueError(f"[V14] 提示词常量空串: {name}")
+                raise ValueError(f"提示词常量空串: {name}")
         try:
             self.render_route_prompt()
         except Exception as exc:  # noqa: BLE001
-            raise ValueError(f"[V14] render_route_prompt 失败: {exc}")
+            raise ValueError(f"render_route_prompt 失败: {exc}")
 
-        # V6 / V7 / V10 / V11 / V12：依赖 Step 7/10 的白名单与预算，本步仅告警
+        # 白名单与预算项只告警，不阻断启动
         for s in specs:
             if s.route_key:
                 logger.warning(
-                    f"[V6-soft] {s.agent_type}.route_key={s.route_key}（ROUTE_KEYS 白名单校验延后至 Step 7）"
+                    f"{s.agent_type}.route_key={s.route_key} 未通过 ROUTE_KEYS 白名单校验"
                 )
             if s.menu and s.menu.icon:
                 logger.warning(
-                    f"[V7-soft] {s.agent_type} menu.icon={s.menu.icon}（ICONS 白名单校验延后至 Step 10）"
+                    f"{s.agent_type} menu.icon={s.menu.icon} 未通过 ICONS 白名单校验"
                 )
             if s.tags and any(len(t) > 64 for t in s.tags):
-                logger.warning(f"[V10-soft] {s.agent_type} 存在超长 tag（Langfuse 约束）")
+                logger.warning(f"{s.agent_type} 存在超长 tag（Langfuse 约束）")
             if s.execution_mode == "task" and not (s.accept_files or s.entry_fields):
                 logger.warning(
-                    f"[V12-soft] {s.agent_type} task 模式缺少 accept_files/entry_fields"
+                    f"{s.agent_type} task 模式缺少 accept_files/entry_fields"
                 )
             if s.execution_mode == "stream" and not s.generate_nodes:
                 logger.warning(
-                    f"[V6-soft] {s.agent_type} stream 模式未声明 generate_nodes"
+                    f"{s.agent_type} stream 模式未声明 generate_nodes"
                 )
         est = len(self.render_route_prompt())
         if est > 8000:
-            logger.warning(f"[V11-soft] 路由提示词约 {est} 字符，超出 token 预算")
+            logger.warning(f"路由提示词约 {est} 字符，超出 token 预算")
 
     async def stop(self) -> None:
         self._agents.clear()
@@ -363,7 +359,7 @@ class AgentRegistry:
 
 
 def _sample_value(ef: EntryField) -> object:
-    """为 V13 样例校验生成入口字段样例值。"""
+    """为动态入口模型样例校验生成字段值。"""
     if ef.type == EntryFieldType.ENUM and ef.options:
         return ef.options[0]
     if ef.default is not None:

@@ -1,4 +1,4 @@
-"""业务元数据表（考试/简历/面试/问答等）：UUID 主键 + AuditMixin + tenant_id 隔离，跨表引用不建物理外键。"""
+"""业务元数据表（问答、会话、评测等）：UUID 主键 + AuditMixin + tenant_id 隔离，跨表引用不建物理外键。"""
 
 from __future__ import annotations
 

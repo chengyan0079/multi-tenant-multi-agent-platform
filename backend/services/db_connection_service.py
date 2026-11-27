@@ -9,8 +9,6 @@
 
 from __future__ import annotations
 
-import re
-from typing import Any
 
 from backend.common.logger import get_logger
 from backend.data.dao.agent.db_connection_dao import DbConnectionDao
@@ -127,8 +125,8 @@ async def _mysql_fetch(conn: dict, tables: list[str]) -> dict:
         try:
             async with c.cursor() as cur:
                 await cur.execute("SET SESSION TRANSACTION READ ONLY")
-        except Exception:  # noqa: BLE001 - 权限不足时忽略
-            pass
+        except Exception as exc:  # noqa: BLE001 - 权限不足时只读保障失效，必须留痕
+            logger.warning(f"mysql read-only session 设置失败 | {exc}")
         async with c.cursor(aiomysql.DictCursor) as cur:
             where = ""
             params: list = []
@@ -236,8 +234,8 @@ async def explain(tenant_id: int, connection_id: str, sql: str) -> dict:
                 try:
                     async with c.cursor() as cur:
                         await cur.execute("SET SESSION TRANSACTION READ ONLY")
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as exc:  # noqa: BLE001 - 只读保障失效，必须留痕
+                    logger.warning(f"mysql read-only session 设置失败 | {exc}")
                 async with c.cursor(aiomysql.DictCursor) as cur:
                     await cur.execute(f"EXPLAIN FORMAT=JSON {safe_sql}")
                     rows = await cur.fetchall()

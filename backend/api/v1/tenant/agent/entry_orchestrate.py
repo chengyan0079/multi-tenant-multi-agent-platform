@@ -1,4 +1,4 @@
-"""入口编排接口：意图识别 + 流程选择（A/B/C/D）。"""
+"""入口编排接口：意图识别 + 流程选择。"""
 
 from __future__ import annotations
 

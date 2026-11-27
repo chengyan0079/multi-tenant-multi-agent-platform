@@ -1,4 +1,4 @@
-"""auth 接口请求/响应模型（见设计文档 §3）。"""
+"""auth 接口请求/响应模型。"""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ MenuNode.model_rebuild()
 
 
 class LoginData(BaseModel):
-    """登录响应 data（与文档 §3.1 对齐）。"""
+    """登录响应 data。"""
 
     token: str  # JWT
     expires_in: int  # 有效期（秒）

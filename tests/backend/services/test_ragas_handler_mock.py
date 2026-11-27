@@ -1,4 +1,4 @@
-"""P7 回归（无 PG，mock DB/LLM）：RAGAS handler 状态机、问答结果页端点收口。"""
+"""RAGAS handler 状态机与问答结果页端点回归（无 PG，mock DB/LLM）。"""
 from __future__ import annotations
 
 import sys

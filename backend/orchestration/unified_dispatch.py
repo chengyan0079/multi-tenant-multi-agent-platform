@@ -1,14 +1,13 @@
 """Dispatch 契约：adapter 在框架边界转换 dict 与业务模型；dispatch 按 execution_mode 分流。"""
 from __future__ import annotations
 
-from typing import Any, AsyncIterator, Awaitable, Callable, Optional, Protocol
+from typing import Any, AsyncIterator, Awaitable, Callable, Optional
 
 from langchain_core.runnables import RunnableConfig
 
 from backend.agents import AGENT_BUILDERS
 from backend.agents.template import AgentTemplate
 from backend.orchestration.agent_spec import AgentSpec
-from backend.orchestration.unified_runtime import build_run_config
 from backend.orchestration.unified_schemas import (
     AgentOutcome,
     ArtifactRef,
@@ -24,32 +23,24 @@ from backend.orchestration.unified_schemas import (
 
 
 def _extract_usage(output: Any) -> dict:
-    """从 LLMResult 提取 token 用量（OpenAI usage / LangChain usage_metadata）。"""
+    """从 LLMResult 提取规范化 token 计数（prompt / completion / total）。"""
+    from backend.common.llm.token_usage import parse_usage
+
+    raw = parse_usage(output)
     try:
-        llm_output = getattr(output, "llm_output", None) or {}
-        usage = llm_output.get("token_usage") or llm_output.get("usage") or {}
-        if not usage:
-            for gens in getattr(output, "generations", None) or []:
-                for generation in gens:
-                    message = getattr(generation, "message", None)
-                    metadata = getattr(message, "usage_metadata", None) or {}
-                    if metadata:
-                        usage = metadata
-                        break
-                if usage:
-                    break
-        if not isinstance(usage, dict):
-            return {}
-        prompt = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
-        completion = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
-        total = int(usage.get("total_tokens") or (prompt + completion))
-        return {"prompt": prompt, "completion": completion, "total": total}
-    except Exception:  # noqa: BLE001 - 统计失败忽略
+        prompt = int(raw.get("prompt_tokens") or raw.get("input_tokens") or 0)
+        completion = int(raw.get("completion_tokens") or raw.get("output_tokens") or 0)
+        return {
+            "prompt": prompt,
+            "completion": completion,
+            "total": int(raw.get("total_tokens") or (prompt + completion)),
+        }
+    except (TypeError, ValueError):
         return {}
 
 
 def fork_config(parent_cfg: RunnableConfig, *, thread_id: str) -> RunnableConfig:
-    """保留同一组 callbacks，仅覆盖子图 thread_id 分区键（§4.7 / §4.8）。
+    """保留同一组 callbacks，仅覆盖子图 thread_id 分区键。
 
     任何子图都不得使用裸 U 作 thread_id，否则与薄图 UnifiedState 同名 key 互相覆盖。
     """
@@ -76,56 +67,10 @@ def _template_of(agent_type: str):
 
 
 def _partition_for(spec: AgentSpec, *, thread_id: str, turn_id: str, artifact_id: str) -> str:
-    """§4.8 分区键：checkpoint_scope=True 按业务实例恒定，否则按轮次。"""
+    """分区键：checkpoint_scope=True 按业务实例恒定，否则按轮次。"""
     if spec.checkpoint_scope:
         return f"{thread_id}:{spec.agent_type}:{artifact_id or turn_id}"
     return f"{thread_id}:{spec.agent_type}:{turn_id}"
-
-
-class AgentAdapter(Protocol):
-    """子图适配协议（§3.7）。新增 Agent 最多实现一个 adapter，统一层零改动。"""
-
-    def to_subgraph_input(
-        self,
-        *,
-        unified_state: Any,
-        spec: AgentSpec,
-        entry: Optional[EntryPayload],
-        attachments: list[AttachmentRef],
-    ) -> dict:
-        ...
-
-    def from_subgraph_output(self, result: dict, spec: AgentSpec) -> AgentOutcome:
-        ...
-
-    async def stream(
-        self,
-        *,
-        agent_type: str,
-        thread_id: str,
-        initial_state: dict,
-        config: RunnableConfig,
-        spec: AgentSpec,
-        meta_sink: Optional[dict] = None,
-    ) -> AsyncIterator[UnifiedEvent]:
-        ...
-
-    async def on_first_turn(
-        self,
-        *,
-        spec: AgentSpec,
-        turn_id: str,
-        entry: Optional[EntryPayload],
-        attachments: list[AttachmentRef],
-        tenant_id: int,
-        user_id: int,
-        trace_id: str,
-        thread_id: str,
-    ) -> dict:
-        ...
-
-    def normalize_events(self, event: Any, spec: AgentSpec) -> Optional[dict]:
-        ...
 
 
 class DefaultAgentAdapter:
@@ -150,7 +95,7 @@ class DefaultAgentAdapter:
         entry: Optional[EntryPayload],
         attachments: list[AttachmentRef],
     ) -> dict:
-        # 单向注入：本轮消息窗口 + existing_summary；不反向写回统一层（§4.7）
+        # 单向注入：本轮消息窗口 + existing_summary；不反向写回统一层
         messages = list(unified_state.get("messages", []))
         tpl = _template_of(spec.agent_type)
         if tpl is not None:
@@ -311,9 +256,6 @@ class DefaultAgentAdapter:
             thread_id=thread_id,
         )
 
-    def normalize_events(self, event: Any, spec: AgentSpec) -> Optional[dict]:
-        return event
-
 
 async def dispatch(
     *,
@@ -325,18 +267,15 @@ async def dispatch(
     spec: AgentSpec,
     adapter: Any,
     orchestrator: Any,
-    registry: Any,
     trace_id: str,
     turn_id: str,
     tenant_id: int,
     user_id: int,
 ) -> AgentOutcome:
-    """按 execution_mode 分发到子图，返回 AgentOutcome（§4.7）。编排层无 if agent_type==...。"""
+    """按 execution_mode 分发到子图，返回 AgentOutcome。编排层无 if agent_type==...。"""
     partition = _partition_for(
         spec, thread_id=unified_state.get("thread_id", ""), turn_id=turn_id, artifact_id=""
     )
-    cfg = fork_config(parent_cfg, thread_id=partition)
-
     if spec.execution_mode == "stream":
         # 用 dispatch 已知的租户/用户补齐 state（兼容调用方只传 messages 的情形）
         ustate = dict(unified_state) if hasattr(unified_state, "items") else {}

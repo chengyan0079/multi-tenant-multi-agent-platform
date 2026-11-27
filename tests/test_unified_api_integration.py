@@ -1,15 +1,14 @@
-"""Step 7 集成测试：12 /unified/* 端点接线、scope 拦截、SSE 帧、附件、会话 CRUD。
+"""统一咨询入口集成测试：端点接线、scope 拦截、SSE 帧、附件、会话 CRUD。
 
 不连真实库 / LLM：用 TestClient 注入 fake app_state 与 fake 编排图，仅校验路由装配、鉴权、
-协议转换。Step 6 已对编排内核做 DB-free 单测，本文件聚焦接入层收口正确性。
+协议转换；本文件聚焦接入层收口正确性。
 鉴权通过 app.dependency_overrides[get_current_user] 注入，避免改动被 Depends 闭包捕获的引用。
 """
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -176,7 +175,7 @@ def test_attachments_returns_ref(monkeypatch):
     resp = _client(app, [Scope.UNIFIED_ASK]).post(
         "/api/v1/tenant/unified/attachments",
         files={"file": ("a.docx", b"x" * 10, "application/vnd.openxmlformats")},
-        data={"agent_type": "exam"},
+        data={"agent_type": "db_release"},
     )
     assert resp.status_code == 200
     assert resp.json()["data"]["file_ref"] == "f1"
@@ -267,16 +266,13 @@ def test_turn_dao_admin_branch_omits_user_filter(monkeypatch):
     assert ":user_id" in captured["sql"]
 
 
-# --------------------------------------------------------------------------- #
 # 4 卡片 + 模板：注入真实 4-spec 注册表，/agents 返回能力卡且各自带模板问题
-# --------------------------------------------------------------------------- #
 def test_agents_returns_four_cards_with_templates():
     reg = AgentRegistry()
     for at, name, desc, tmpl in [
         ("qa", "智能问答", "问答", ("怎么用 LangGraph 做检查点？", "解释 RAG 的召回策略")),
-        ("interview", "模拟面试", "面试", ("我想练习后端面试", "来一场 Java 面试")),
-        ("exam", "考试批改", "考试", ("给我出一套数据结构试卷",)),
-        ("resume", "简历诊断", "简历", ("帮我优化简历",)),
+        ("db_review", "变更评审", "评审", ("帮我评审这条 alter 语句", "分析下这个变更的风险")),
+        ("db_release", "变更发布", "发布", ("帮我验证沙箱回放",)),
     ]:
         reg.register(
             at, lambda: None,
@@ -297,16 +293,14 @@ def test_agents_returns_four_cards_with_templates():
     assert resp.status_code == 200
     body = resp.json()["data"]
     types = {c["agent_type"] for c in body}
-    assert {"qa", "interview", "exam", "resume"} <= types
+    assert {"qa", "db_review", "db_release"} <= types
     for c in body:
-        assert c["agent_type"] in {"qa", "interview", "exam", "resume", "multi_agent"}
+        assert c["agent_type"] in {"qa", "db_review", "db_release", "multi_agent"}
         if c["agent_type"] != "multi_agent":
             assert c["templates"], f"{c['agent_type']} 卡片缺少模板问题"
 
 
-# --------------------------------------------------------------------------- #
 # 停止标记：/chat/stop 置内存标记，供流式生成循环中断
-# --------------------------------------------------------------------------- #
 def test_chat_stop_sets_flag(monkeypatch):
     from backend.api.v1.tenant.agent.unified_chat import _STOP_FLAGS
 
@@ -320,9 +314,7 @@ def test_chat_stop_sets_flag(monkeypatch):
     _STOP_FLAGS.pop("stop-s1", None)
 
 
-# --------------------------------------------------------------------------- #
 # 4 结果页代表：qa 结果列表 / 详情（monkeypatch DAO，验证接口收口）
-# --------------------------------------------------------------------------- #
 def test_qa_results_list_and_detail(monkeypatch):
     from backend.data.dao.business.qa_result_dao import QaResultDao
 

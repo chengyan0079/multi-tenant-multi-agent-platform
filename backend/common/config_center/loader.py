@@ -66,8 +66,8 @@ class ConfigCenterLoader:
         if self._client is not None:
             try:
                 await self._client.shutdown()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - 关闭失败不影响退出，但需留痕
+                logger.warning(f"配置中心客户端关闭失败: {exc}")
         self._cache.clear()
         self._client = None
         self._started = False

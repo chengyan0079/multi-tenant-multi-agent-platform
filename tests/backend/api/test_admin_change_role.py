@@ -89,7 +89,7 @@ def test_super_admin_assign_tenant_admin_ok(client):
     assert resp.json()["data"]["role"] == "tenant_admin"
 
 
-def test_super_admin_assign_student_rejected(client):
+def test_super_admin_assign_normal_role_rejected(client):
     token = _auth(_token(1001))
     with _patch_user({"id": 5, "tenant_id": 1, "is_super_admin": False, "enabled": True}), patch.object(
         RbacDao, "get_role_id", new=AsyncMock(return_value=3)
@@ -97,7 +97,7 @@ def test_super_admin_assign_student_rejected(client):
         resp = client.put(
             "/api/v1/admin/rbac/users/5/role",
             headers=token,
-            json={"tenant_id": 1, "role": "student"},
+            json={"tenant_id": 1, "role": "qa_reviewer"},
         )
     assert resp.status_code == 200
     assert resp.json()["code"] == ErrCode.PARAM_ERROR
@@ -129,7 +129,7 @@ def test_tenant_admin_assign_tenant_admin_rejected(client):
         new=AsyncMock(return_value={"role_name": "tenant_admin", "scopes": ["user:update"]}),
     ), patch.object(
         RbacDao, "list_roles_with_permissions",
-        new=AsyncMock(return_value=[{"name": "student"}, {"name": "teacher"}]),
+        new=AsyncMock(return_value=[{"name": "qa_reviewer"}, {"name": "release_operator"}]),
     ):
         resp = client.put(
             "/api/v1/admin/rbac/users/5/role",
@@ -139,21 +139,21 @@ def test_tenant_admin_assign_tenant_admin_rejected(client):
     assert resp.json()["code"] == ErrCode.PARAM_ERROR
 
 
-def test_tenant_admin_assign_student_ok(client):
+def test_tenant_admin_assign_normal_role_ok(client):
     token = _auth(_token(2001, tenant_id=1))
     with _patch_user({"id": 5, "tenant_id": 1, "is_super_admin": False, "enabled": True}), patch.object(
         RbacDao, "get_identity",
         new=AsyncMock(return_value={"role_name": "tenant_admin", "scopes": ["user:update"]}),
     ), patch.object(
         RbacDao, "list_roles_with_permissions",
-        new=AsyncMock(return_value=[{"name": "student"}, {"name": "teacher"}]),
+        new=AsyncMock(return_value=[{"name": "qa_reviewer"}, {"name": "release_operator"}]),
     ), patch.object(RbacDao, "get_role_id", new=AsyncMock(return_value=3)), patch.object(
         TenantDao, "get", new=AsyncMock(return_value={"id": 1})
     ), patch.object(RbacDao, "assign_role", new=AsyncMock(return_value=None)):
         resp = client.put(
             "/api/v1/admin/rbac/users/5/role",
             headers=token,
-            json={"tenant_id": 1, "role": "student"},
+            json={"tenant_id": 1, "role": "qa_reviewer"},
         )
     assert resp.status_code == 200
-    assert resp.json()["data"]["role"] == "student"
+    assert resp.json()["data"]["role"] == "qa_reviewer"

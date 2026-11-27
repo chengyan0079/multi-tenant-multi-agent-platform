@@ -10,7 +10,6 @@ class TaskType(str, Enum):
 
     QA_PARSE = "qa.parse"
     QA_RAGAS_REVIEW = "qa.ragas_review"
-    NOTIFY_SEND = "notify.send"
     AUDIT_FLUSH = "audit.flush"
 
     def __str__(self) -> str:

@@ -72,7 +72,6 @@ def test_two_builtin_roles_seeded() -> None:
     """
     assert "(1, 'admin'" in SEED_SQL
     assert "(5, 'tenant_admin'" in SEED_SQL
-    assert "(2, 'teacher'" not in SEED_SQL
     assert "(1, 'user:page')" in SEED_SQL
     assert "(1, 'rbac:menu')" in SEED_SQL
 

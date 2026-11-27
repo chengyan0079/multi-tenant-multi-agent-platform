@@ -3,8 +3,8 @@
 -- 本文件由 scripts/gen_schema.py 依据 backend/data/postgres 自动生成，请勿手改；
 -- 模型变更后运行 `python scripts/gen_schema.py` 重新生成本文件。
 --
--- 特性：① 数据库不存在则创建  ② 自动切换数据库  ③ 每表用 IF NOT EXISTS 存在判断（不删已有表）
---       ④ 表落入专属 unified_schemas schema（CREATE SCHEMA + SET search_path，不污染 public）
+-- 特性：库不存在则创建、自动切换数据库、每表用 IF NOT EXISTS 存在判断（不删已有表）
+--       表落入专属 unified_schemas schema（CREATE SCHEMA + SET search_path，不污染 public）
 -- 种子数据不在此文件：初始化后另行执行 scripts/seed_data.sql（平台基础 + 超管）。
 -- 用法： psql -U <管理员> -h <host> -f scripts/schema.sql
 --       首次执行需具备建库权限；重复执行安全（CREATE IF NOT EXISTS）。
@@ -12,19 +12,19 @@
 
 \set ON_ERROR_STOP on
 
--- ① 数据库不存在则创建（PostgreSQL 无 CREATE DATABASE IF NOT EXISTS，使用 \gexec 技巧）
+-- 数据库不存在则创建（PostgreSQL 无 CREATE DATABASE IF NOT EXISTS，使用 \gexec 技巧）
 SELECT 'CREATE DATABASE agent_platform WITH TEMPLATE template0 ENCODING ''UTF8'' LC_COLLATE ''C'' LC_CTYPE ''C'''
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'agent_platform')\gexec
 
--- ② 切换到目标库（后续所有语句均在 agent_platform 中执行）
+-- 切换到目标库（后续所有语句均在 agent_platform 中执行）
 \c agent_platform
 
--- ③ 创建专属 schema
+-- 创建专属 schema
 CREATE SCHEMA IF NOT EXISTS unified_schemas;
 
--- ④ UUID 主键用 PG13+ 内置 gen_random_uuid()，不依赖 uuid-ossp 扩展
+-- UUID 主键用 PG13+ 内置 gen_random_uuid()，不依赖 uuid-ossp 扩展
 
--- ⑤ 切换 search_path，后续对象全部落在 unified_schemas
+-- 切换 search_path，后续对象全部落在 unified_schemas
 --    与应用连接 server_settings.search_path 保持一致，不占用 public
 SET search_path TO unified_schemas;
 

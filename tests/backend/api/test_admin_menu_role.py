@@ -15,10 +15,6 @@ from fastapi.testclient import TestClient
 from backend.api.exceptions import register_exception_handlers
 from backend.api.router import api_router
 from backend.app_state import app_state
-from backend.data.dao.ops.audit_dao import AuditDao
-from backend.data.dao.auth.menu_dao import MenuDao
-from backend.data.dao.auth.rbac_dao import RbacDao
-from backend.data.dao.auth.user_dao import UserDao
 from backend.observability.exception import BizException, ErrCode
 
 _SECRET = "test-secret"

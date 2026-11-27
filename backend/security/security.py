@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import re
-from functools import wraps
-from typing import Callable, Iterable, List, Set
+from typing import Callable, Set
 
 from fastapi import Depends, HTTPException
 
@@ -12,7 +11,7 @@ from backend.middleware.auth import CurrentUser, get_current_user
 from backend.security.rbac import VALID_SCOPES
 from backend.observability.exception import GuardrailError, TenantError
 
-# 违禁词字典：默认空；真实清单走配置 / 外部审核插件（见 docs/后端TODO清单.md）
+# 违禁词字典：默认空；真实清单走配置 / 外部审核插件
 _FORBIDDEN: Set[str] = set()
 _INJECT_HINT = re.compile(
     r"(ignore\s+(previous|above|all)\s+instructions|disregard\s+(the\s+)?system)", re.I

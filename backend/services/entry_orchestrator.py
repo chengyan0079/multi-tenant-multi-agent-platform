@@ -1,10 +1,4 @@
-"""入口编排：意图 → 流程（A 单点 / B 串行 / C 并行 / D 条件）执行。
-
-- A single：单 Agent 直连；
-- B sequential：按序串联（前一步 state 透传）；
-- C parallel：多 Agent 并发（结果汇总）；
-- D branch/clarify：返回候选，由前端/用户选择（不强行执行）。
-"""
+"""入口编排：意图 → 流程（单点 / 串行 / 并行 / 澄清分支）。"""
 
 from __future__ import annotations
 
@@ -76,4 +70,5 @@ async def route_and_run(
         result = await orch.run_parallel(agents, thread_id, payload)
         return {"decision": decision, "result": result}
 
-    return {"decision": decision, "need_input": ["暂不支持的流程"]}
+    logger.warning(f"unsupported flow: {flow}")
+    return {"decision": decision, "need_input": [f"unsupported flow: {flow}"]}

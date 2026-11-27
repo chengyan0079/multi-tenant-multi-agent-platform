@@ -12,7 +12,7 @@
 --   · 超管 admin：基建域 + 平台域 64 个，不含任何业务域权限
 --   · 租户管理员 tenant_admin：业务域 36 个 + 租户自管平台域 30 个（user/role/message/rbac
 --     /config/audit/dashboard），不含 agent/model/tool/menu/tenant 等平台级管理权限
--- 不含其他租户、账号、角色（student/teacher 等由超管在前端创建）。
+-- 不含其他租户、账号、角色（其余角色由超管在前端创建）。
 -- 执行： psql -U <用户> -h <host> -d agent_platform -f scripts/seed_data.sql
 -- 幂等：全部 ON CONFLICT DO NOTHING，可重复执行。
 -- 注意：模型 api_key 为当前环境配置，请勿外泄或提交到公开仓库。

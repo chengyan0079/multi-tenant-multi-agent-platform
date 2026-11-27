@@ -36,12 +36,15 @@ async def test_call_web_search_returns_structured_content():
 
 @pytest.mark.asyncio
 async def test_call_web_search_degrades_on_transport_error():
-    """MCP 不可达时返回空列表，不抛异常。"""
+    """MCP 不可达时返回空列表并留痕，不抛异常。"""
     with (
         patch("backend.tools.client.streamable_http_client", side_effect=OSError("down")),
         patch("backend.tools.client.get_tool_config", new=AsyncMock(return_value={})),
+        patch("backend.tools.client.logger") as log,
     ):
         assert await call_web_search("query", 3, tenant_id=1) == []
+        log.warning.assert_called_once()
+        assert "tenant=1" in log.warning.call_args.args[0]
 
 
 @pytest.mark.asyncio

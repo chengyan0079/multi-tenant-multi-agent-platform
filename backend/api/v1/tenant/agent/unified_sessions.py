@@ -1,7 +1,7 @@
-"""统一咨询入口：会话 CRUD / 回放 / 产物（§8.1，scope unified:ask）。
+"""统一咨询入口：会话 CRUD / 回放 / 产物（scope unified:ask）。
 
 聊天框内历史列表、详情回放、删除、附件产物均走本组；管理端见 unified_session_admin。
-所有查询强制 tenant_id + user_id（§5.3）。
+所有查询强制 tenant_id + user_id。
 """
 from __future__ import annotations
 

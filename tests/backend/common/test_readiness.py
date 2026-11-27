@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
+from unittest.mock import AsyncMock, PropertyMock, patch
 
 import pytest
 
@@ -47,10 +47,11 @@ async def test_plugin_manager_start_warns_when_empty(monkeypatch) -> None:
          patch("backend.server.managers.plugin_manager.logger") as mock_logger:
         assert await reload_plugins() == 0
         mock_logger.warning.assert_called_once()
-    # PluginManager.start 只是 reload_plugins 的启动期包装，不额外抛异常
+    # start 委托给 reload_plugins
     with patch("backend.server.managers.plugin_manager.reload_plugins",
-               new=AsyncMock(return_value=0)):
+               new=AsyncMock(return_value=0)) as mock_reload:
         await PluginManager().start()
+        mock_reload.assert_awaited_once()
 
 
 async def test_plugin_manager_start_no_warn_when_loaded(monkeypatch) -> None:

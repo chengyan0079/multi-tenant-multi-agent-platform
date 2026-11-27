@@ -16,6 +16,25 @@ def _int(value: Any) -> int:
         return 0
 
 
+def parse_usage(output: LLMResult) -> dict[str, Any]:
+    """解析 LLMResult 的原始 usage 字典，兼容 OpenAI 与 LangChain 字段风格。"""
+    llm_output = output.llm_output or {}
+    usage = llm_output.get("token_usage") or llm_output.get("usage") or {}
+    for generation_list in output.generations or []:
+        for generation in generation_list:
+            message = getattr(generation, "message", None)
+            metadata = getattr(message, "usage_metadata", None) or {}
+            response_metadata = getattr(message, "response_metadata", None) or {}
+            extra_usage = (
+                response_metadata.get("token_usage") or response_metadata.get("usage") or {}
+            )
+            if not usage and metadata:
+                usage = metadata
+            if not usage and extra_usage:
+                usage = extra_usage
+    return usage if isinstance(usage, dict) else {}
+
+
 class TokenUsageCallback(AsyncCallbackHandler):
     """收集 prompt / completion / total tokens。
 
@@ -53,24 +72,7 @@ class TokenUsageCallback(AsyncCallbackHandler):
                 return str(candidate)
         return None
 
-    @staticmethod
-    def _usage(response: LLMResult) -> dict[str, Any]:
-        llm_output = response.llm_output or {}
-        usage = llm_output.get("token_usage") or llm_output.get("usage") or {}
-
-        for generation_list in response.generations or []:
-            for generation in generation_list:
-                message = getattr(generation, "message", None)
-                metadata = getattr(message, "usage_metadata", None) or {}
-                response_metadata = getattr(message, "response_metadata", None) or {}
-                extra_usage = (
-                    response_metadata.get("token_usage") or response_metadata.get("usage") or {}
-                )
-                if not usage and metadata:
-                    usage = metadata
-                if not usage and extra_usage:
-                    usage = extra_usage
-        return usage if isinstance(usage, dict) else {}
+    _usage = staticmethod(parse_usage)
 
     async def on_chat_model_start(
         self,

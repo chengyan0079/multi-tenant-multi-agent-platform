@@ -96,9 +96,9 @@ async def on_dead_letter(message: "IncomingMessage") -> None:
     logger.warning(f"[dlq] 收到死信消息 body={message.body[:200]!r}")
     try:
         meta = TaskMessage.from_json(message.body)
-        topic, tenant_id, key = meta.type.value, meta.header.tenant_id, meta.key
+        topic, tenant_id = meta.type.value, meta.header.tenant_id
     except Exception:  # noqa: BLE001 - 信封非法也要能落库排查
-        topic, tenant_id, key = "unknown", None, None
+        topic, tenant_id = "unknown", None
     try:
         await DeadLetterDao.write(
             topic=topic,

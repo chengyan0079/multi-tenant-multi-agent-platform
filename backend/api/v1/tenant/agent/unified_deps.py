@@ -5,6 +5,11 @@
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from backend.api.v1.tenant.agent.unified_dtos import SessionListItem
+
 import uuid
 
 from backend.data.dao.agent.thread_dao import ThreadDao
@@ -25,7 +30,7 @@ def build_unified_graph(app_state) -> UnifiedGraph:
     )
 
 
-def to_session_item(row: dict) -> "object":
+def to_session_item(row: dict) -> "SessionListItem":
     """DB 行 → 会话列表项 DTO。延迟导入避免循环。"""
     from backend.api.v1.tenant.agent.unified_dtos import SessionListItem
 
